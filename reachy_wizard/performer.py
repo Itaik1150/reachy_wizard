@@ -19,6 +19,8 @@ log = logging.getLogger("reachy_wizard.performer")
 
 TICK = 0.01
 MAX_SPEED = 1.4
+# How high the loudest moment of a recording is raised, where 1 is the most the speaker takes.
+LOUDEST = 0.95
 # For about a second after the line closes, the SDK raises the second one.
 GONE = (ConnectionError, ConnectionClosed)
 LOST = "Lost contact with Reachy. Check that it's on, then start this app again."
@@ -257,6 +259,10 @@ def _samples(path: Path, rate: int) -> Any:
     """A mono 16-bit WAV as samples between -1 and 1, at the speaker's own rate."""
     with wave.open(str(path)) as w:
         sound, had = np.frombuffer(w.readframes(w.getnframes()), "<i2") / 32768, w.getframerate()
+    # Voice services leave room above the loudest moment. Reachy's small speaker needs all of it.
+    peak = float(np.abs(sound).max()) if len(sound) else 0.0
+    if 0 < peak < LOUDEST:
+        sound = sound * (LOUDEST / peak)
     count = round(len(sound) * rate / had)
     if count == len(sound):
         return sound.astype(np.float32)

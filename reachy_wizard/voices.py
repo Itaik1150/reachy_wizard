@@ -16,7 +16,9 @@ import numpy as np
 log = logging.getLogger("reachy_wizard.voices")
 
 RATE = 24000
-KEY_NAMES = {"gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
+# OpenAI is not a voice: it listens and answers in a conversation.
+KEY_NAMES = {"gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY",
+             "openai": "OPENAI_API_KEY"}
 
 
 class VoiceError(Exception):

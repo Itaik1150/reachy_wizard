@@ -184,3 +184,98 @@ def test_a_screen_that_can_not_be_updated_is_disconnected(rig, monkeypatch):
         rig.d._listeners[0]()
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
+
+
+class TalkWebRig(WebRig):
+    def __init__(self, home):
+        from reachy_wizard.journal import Journal
+        from tests.test_talk import TalkRig
+
+        self.inner = TalkRig(home)
+        self.__dict__.update(self.inner.__dict__)
+        self.performer.error, self.performer.failures = None, 0
+        self.performer.now = lambda: None
+        self.performer.on_change = lambda cb: None
+        self.journal = Journal(home)
+        self.d.watch(self.journal.note)
+        self.app = FastAPI()
+        web.add_routes(self.app, self.d, self.store, self.catalog, self.performer,
+                       lambda: self.services, self.journal, self.people, self.talk)
+
+
+@pytest.fixture
+def talking(tmp_path):
+    r = TalkWebRig(tmp_path)
+    yield r
+    r.talk.close()
+    r.d.close()
+    r.journal.close()
+
+
+def test_the_older_screens_still_work_without_conversations(rig):
+    state = rig.client().get("/api/state").json()
+    assert state["talk"] is None and state["session"] is None and state["personalities"] == []
+    assert rig.client().post("/api/talk/end").status_code == 404
+
+
+def test_a_conversation_from_start_to_end(talking):
+    from tests.test_director import until
+
+    c = talking.client()
+    state = c.get("/api/state").json()
+    assert state["talk"] == {"ready": True, "state": "off", "personality": None, "turns": [],
+                             "options": [], "microphone": True, "can_see": True, "camera": False,
+                             "problem": None}
+    assert state["personalities"] == [{"id": talking.friend.id, "name": "חבר"},
+                                      {"id": talking.free.id, "name": "חופשי"}]
+    assert c.post("/api/talk/start", json={"personality_id": talking.friend.id}).status_code == 200
+    until(lambda: c.get("/api/state").json()["talk"]["state"] == "listening")
+    talking.inner.hear()
+    until(lambda: len(c.get("/api/state").json()["talk"]["turns"]) == 3)
+    assert c.get("/api/state").json()["talk"]["options"] == ["כן", "לא"]
+    assert c.post("/api/talk/heard", json={"text": "לא"}).status_code == 200
+    until(lambda: len(c.get("/api/state").json()["talk"]["turns"]) == 5)
+    assert c.post("/api/talk/heard", json={}).status_code == 200
+    until(lambda: len(c.get("/api/state").json()["talk"]["turns"]) == 7)
+    assert c.put("/api/talk/microphone", json={"on": False}).status_code == 200
+    assert c.get("/api/state").json()["talk"]["microphone"] is False
+    assert c.put("/api/talk/camera", json={"on": True}).status_code == 200
+    assert c.get("/api/state").json()["talk"]["camera"] is True
+    assert talking.store.settings()["camera"] is True
+    assert c.post("/api/stop").status_code == 200
+    assert c.get("/api/state").json()["talk"]["state"] == "paused"
+    assert c.post("/api/talk/resume").status_code == 200
+    assert c.get("/api/state").json()["talk"]["state"] == "listening"
+    assert c.post("/api/talk/pause").status_code == 200
+    assert c.post("/api/talk/end").status_code == 200
+    assert c.get("/api/state").json()["talk"]["state"] == "off"
+    reply = c.post("/api/talk/start", json={"personality_id": "gone"})
+    assert (reply.status_code, reply.json()["code"]) == (400, "INPUT")
+
+
+def test_personalities_can_be_made_changed_and_deleted_from_the_screen(talking):
+    c = talking.client()
+    made = c.post("/api/personalities", json={"name": "חדש", "instructions": "לשיר"}).json()
+    assert made["opening"] == "" and c.get(f"/api/personalities/{made['id']}").json() == made
+    moved = c.patch(f"/api/personalities/{made['id']}", json={"movement": "emotion:cheerful1"}).json()
+    assert moved["movement"] == "emotion:cheerful1" and moved["instructions"] == "לשיר"
+    reply = c.patch(f"/api/personalities/{made['id']}", json={"movement": "emotion:made_up"})
+    assert (reply.status_code, reply.json()["message"]) == (400, "Reachy doesn't know that movement.")
+    changed = c.patch(f"/api/personalities/{made['id']}", json={"opening": "שלום"}).json()
+    assert (changed["name"], changed["instructions"], changed["opening"]) == ("חדש", "לשיר", "שלום")
+    reply = c.post("/api/personalities", json={"name": "", "instructions": "x"})
+    assert (reply.status_code, reply.json()["message"]) == (400, "Give the personality a name.")
+    assert c.delete(f"/api/personalities/{made['id']}").status_code == 200
+    assert len(c.get("/api/state").json()["personalities"]) == 2
+
+
+def test_the_session_record_is_shown_and_a_new_session_can_be_started(talking):
+    c = talking.client()
+    assert c.get("/api/state").json()["session"]["file"] is None
+    c.post("/api/say", json={"text": "שלום"})
+    first = c.get("/api/state").json()["session"]
+    assert first["file"].endswith(".jsonl") and first["code"] == ""
+    second = c.post("/api/session", json={"code": "P07"}).json()
+    assert second["code"] == "P07" and second["file"].endswith("_P07.jsonl")
+    assert c.get("/api/state").json()["session"] == second
+    assert len(list(talking.journal.folder.glob("*.jsonl"))) == 2

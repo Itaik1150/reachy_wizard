@@ -9,9 +9,12 @@ from reachy_mini import ReachyMini, ReachyMiniApp
 
 from .director import Director
 from .gestures import Catalog, GesturePicker
+from .journal import Journal
 from .performer import REST, Performer, RobotSound
+from .personalities import Personalities
 from .services import Services
 from .store import Store
+from .talk import Conversation, Ears
 from .web import add_routes
 
 log = logging.getLogger("reachy_wizard")
@@ -40,14 +43,26 @@ class ReachyWizard(ReachyMiniApp):
         performer = Performer(reachy_mini, sound, catalog)
         director = Director(store, services, GesturePicker(lambda: services.key("gemini"), catalog),
                             performer)
-        add_routes(self.settings_app, director, store, catalog, performer, services)
-        log.info("Ready. Sentences and keys are in %s", home)
+        journal = Journal(home)
+        director.watch(journal.note)
+        personalities = Personalities(home)
+        conversation = Conversation(
+            director, performer, personalities, lambda: services.key("openai"), catalog,
+            lambda heard, deaf: Ears(reachy_mini, heard, deaf), journal.note,
+            # Older Reachy software has no camera pictures to give.
+            eyes=getattr(reachy_mini.media, "get_frame_jpeg", None),
+            seeing=bool(store.settings().get("camera")))
+        add_routes(self.settings_app, director, store, catalog, performer, services,
+                   journal, personalities, conversation)
+        log.info("Ready. Sentences, keys and session records are in %s", home)
         try:
             # With no time limit, Windows would not let Ctrl+C through.
             while not stop_event.wait(0.5):
                 pass
         finally:
+            conversation.close()
             director.close()
+            journal.close()
             performer.close()
             sound.close()
 

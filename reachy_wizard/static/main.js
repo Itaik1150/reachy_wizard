@@ -141,6 +141,7 @@ addEventListener("blur", released);
 
 function render() {
   showNews();
+  renderTalk();
   redrawAfterPress = pressing;
   if (pressing) return;
   const { sections, now } = state;
@@ -308,6 +309,174 @@ document.addEventListener("keydown", (event) => {
     const sentence = allSentences()[Number(event.key) - 1];
     if (sentence) playSentence(sentence.id);
   }
+});
+
+// Conversation
+
+const TALK_STATES = {
+  listening: "Listening",
+  hearing: "Heard something…",
+  thinking: "Thinking…",
+  speaking: "Speaking",
+  paused: "Paused. Reachy is not listening.",
+};
+let shownPeople = null;
+let wantedPerson = null;
+let shownTurns = "";
+let shownOptions = null;
+
+// Changes what is there instead of replacing it, so a press is never lost.
+function renderTalk() {
+  const { talk, session, personalities } = state;
+  $("open-session").hidden = !session;
+  if (session) $("open-session").textContent = session.code ? `Session ${session.code}` : "Session";
+  $("talk").hidden = !talk;
+  if (!talk) return;
+
+  const people = JSON.stringify(personalities);
+  if (people !== shownPeople || wantedPerson) {
+    shownPeople = people;
+    fill($("talk-who"), personalities.map((p) => [p.id, p.name]),
+      wantedPerson || $("talk-who").value || talk.personality);
+    wantedPerson = null;
+  }
+  const on = talk.state !== "off";
+  if (on && talk.personality) $("talk-who").value = talk.personality;
+  $("talk-who").disabled = on || !personalities.length;
+  $("talk-start").hidden = on;
+  $("talk-start").disabled = !talk.ready || !personalities.length;
+  $("talk-edit").disabled = !personalities.length;
+  $("talk-setup").hidden = talk.ready;
+  $("talk-live").hidden = !on;
+  $("talk-problem").textContent = talk.problem || "";
+  if (!on) return;
+
+  $("talk-state").textContent = TALK_STATES[talk.state] || "";
+  $("talk-state").className = `talk-state ${talk.state}`;
+  $("talk-pause").textContent = talk.state === "paused" ? "Resume" : "Pause";
+  $("talk-microphone").checked = talk.microphone;
+  $("talk-camera-row").hidden = !talk.can_see;
+  $("talk-camera").checked = talk.camera;
+  const options = JSON.stringify(talk.options);
+  if (options !== shownOptions) {
+    shownOptions = options;
+    $("talk-options").replaceChildren(
+      ...talk.options.map((text) => {
+        const option = button(text, "", () => tell(text));
+        option.dir = "auto";
+        return option;
+      }),
+      button("No answer", "quiet", () => tell(null)));
+  }
+  const turns = JSON.stringify(talk.turns);
+  if (turns === shownTurns) return;
+  shownTurns = turns;
+  $("talk-turns").replaceChildren(...talk.turns.map((turn) => {
+    const item = make("li", turn.who);
+    item.append(make("span", "who", turn.who === "reachy" ? "Reachy" : "Heard"),
+      document.createTextNode(turn.text));
+    item.dir = "auto";
+    return item;
+  }));
+  $("talk-turns").scrollTop = $("talk-turns").scrollHeight;
+}
+
+$("talk-start").addEventListener("click", async () => {
+  const personality_id = $("talk-who").value;
+  if (!personality_id) return;
+  $("talk-start").disabled = true;
+  $("talk-start").textContent = "Starting…";
+  await attempt(() => call("POST", "/api/talk/start", { personality_id }));
+  $("talk-start").textContent = "Start conversation";
+  $("talk-start").disabled = false;
+});
+$("talk-pause").addEventListener("click", () =>
+  attempt(() => call("POST", `/api/talk/${state.talk.state === "paused" ? "resume" : "pause"}`)));
+$("talk-end").addEventListener("click", () => attempt(() => call("POST", "/api/talk/end")));
+
+// Answering for the other person, when the microphone misses what they said.
+function tell(text) {
+  return attempt(() => call("POST", "/api/talk/heard", text === null ? {} : { text }));
+}
+
+$("talk-tell").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const text = $("talk-heard").value.trim();
+  if (!text) return;
+  $("talk-heard").value = "";
+  await tell(text);
+});
+$("talk-microphone").addEventListener("change", () =>
+  attempt(() => call("PUT", "/api/talk/microphone", { on: $("talk-microphone").checked })));
+$("talk-camera").addEventListener("change", () =>
+  attempt(() => call("PUT", "/api/talk/camera", { on: $("talk-camera").checked })));
+
+// Personalities
+
+let personEditing = null;
+
+function openPersonDialog(person) {
+  personEditing = person;
+  $("who-title").textContent = person ? "Edit personality" : "New personality";
+  $("who-name").value = person?.name || "";
+  $("who-instructions").value = person?.instructions || "";
+  $("who-opening").value = person?.opening || "";
+  const movement = $("who-movement");
+  fill(movement, [["", "Automatic"]], "");
+  for (const [kind, label] of [["emotion", "Emotions"], ["dance", "Dances"]]) {
+    const group = make("optgroup");
+    group.label = label;
+    group.append(...gestures.filter((g) => g.kind === kind).map((g) => new Option(g.label, g.id)));
+    movement.append(group);
+  }
+  movement.value = person?.movement || "";
+  $("who-error").textContent = "";
+  $("who-delete").hidden = !person;
+  $("who").showModal();
+}
+
+$("talk-new").addEventListener("click", () => openPersonDialog(null));
+$("talk-edit").addEventListener("click", async () => {
+  const id = $("talk-who").value;
+  const person = id && await attempt(() => call("GET", `/api/personalities/${id}`));
+  if (person) openPersonDialog(person);
+});
+$("who-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const person = personEditing;
+  const fields = {
+    name: $("who-name").value,
+    instructions: $("who-instructions").value,
+    opening: $("who-opening").value,
+    movement: $("who-movement").value,
+  };
+  submit("who-save", "who-error", "Saving…", async () => {
+    if (person) await call("PATCH", `/api/personalities/${person.id}`, fields);
+    else wantedPerson = (await call("POST", "/api/personalities", fields)).id;
+    if (wantedPerson && state.personalities.some((p) => p.id === wantedPerson)) renderTalk();
+  });
+});
+$("who-delete").addEventListener("click", async () => {
+  const person = personEditing;
+  if (!(await confirmDelete(`Delete the personality "${person.name}"?`))) return;
+  submit("who-delete", "who-error", "Deleting…", () => call("DELETE", `/api/personalities/${person.id}`));
+});
+
+// The session record
+
+$("open-session").addEventListener("click", () => {
+  const { session } = state;
+  $("session-now").textContent = session.file
+    ? `Now recording to ${session.file}.`
+    : "Nothing has been recorded yet. A record starts with the first thing Reachy says.";
+  $("session-code").value = "";
+  $("session-error").textContent = session.problem || "";
+  $("session").showModal();
+});
+$("session-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  submit("session-save", "session-error", "Starting…",
+    () => call("POST", "/api/session", { code: $("session-code").value }));
 });
 
 // Dialogs

@@ -38,6 +38,7 @@ class Director:
         self._turn = 0
         self._voice_change = 0
         self._listeners: list[Callable[[], None]] = []
+        self._watchers: list[Callable[..., None]] = []
         self.notice: str | None = None
 
     def close(self) -> None:
@@ -48,6 +49,17 @@ class Director:
 
     def on_change(self, listener: Callable[[], None]) -> None:
         self._listeners.append(listener)
+
+    def watch(self, watcher: Callable[..., None]) -> None:
+        """Call `watcher(event, **details)` for everything Reachy is made to say or do."""
+        self._watchers.append(watcher)
+
+    def _tell(self, event: str, **details: Any) -> None:
+        for watcher in self._watchers:
+            try:
+                watcher(event, **details)
+            except Exception:
+                log.exception("A watcher failed")
 
     # Speaking
 
@@ -63,12 +75,16 @@ class Director:
         except VoiceError as e:
             log.info("Could not prepare a sentence: %s", e.code)
 
-    def say(self, text: str, voice: VoiceChoice | None = None) -> None:
+    def say(self, text: str, voice: VoiceChoice | None = None,
+            gestures: list[str] | None = None, source: str = "typed") -> None:
+        """Say this now. With `gestures` left out, a movement is chosen to fit the words."""
         text = clean_text(text)
         turn = self._take_turn()
-        pick = self._pick(text)
+        pick = self._pick(text) if gestures is None else None
         clip = self._record_now(text, self._resolve(voice))
-        self._perform(turn, text, clip, pick.result() if pick.done() else [])
+        if pick is not None:
+            gestures = pick.result() if pick.done() else []
+        self._perform(turn, text, clip, gestures or [], source=source)
 
     def play(self, sentence_id: str) -> None:
         turn = self._take_turn()
@@ -77,15 +93,17 @@ class Director:
         if clip is None or not _playable(clip):
             clip = self._record_now(sentence.text, self._resolve(sentence.voice))
             self._store.update_sentence(sentence_id, audio=clip.name)
-        self._perform(turn, sentence.text, clip, sentence.gestures, sentence_id)
+        self._perform(turn, sentence.text, clip, sentence.gestures, sentence_id, source="saved")
 
-    def preview(self, gestures: list[str]) -> None:
-        self._perform(self._take_turn(), "Movement preview", None, gestures)
+    def preview(self, gestures: list[str], text: str = "Movement preview") -> None:
+        """Move without speaking. `text` is what the screens show meanwhile."""
+        self._perform(self._take_turn(), text, None, gestures)
 
     def stop(self) -> None:
         with self._lock:
             self._turn += 1
             self._performer.stop()
+        self._tell("stopped")
 
     def _take_turn(self) -> int:
         with self._lock:
@@ -93,11 +111,17 @@ class Director:
             return self._turn
 
     def _perform(self, turn: int, text: str, clip: Path | None, gestures: list[str],
-                 sentence_id: str | None = None) -> None:
+                 sentence_id: str | None = None, source: str = "typed") -> None:
         # Stop, or a newer press, may have come while this was being recorded.
         with self._lock:
-            if turn == self._turn:
-                self._performer.perform(text, clip, gestures, sentence_id=sentence_id)
+            if turn != self._turn:
+                return
+            self._performer.perform(text, clip, gestures, sentence_id=sentence_id)
+            if clip is None:
+                self._tell("moved", gestures=gestures)
+            else:
+                self._tell("said", text=text, source=source, sentence=sentence_id,
+                           gestures=gestures, recording=clip.name)
 
     # Saving
 

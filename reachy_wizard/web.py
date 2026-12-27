@@ -69,6 +69,37 @@ class VoiceSetting(BaseModel):
     voice: VoiceIn
 
 
+class SessionIn(BaseModel):
+    code: str = ""
+
+
+class PersonalityIn(BaseModel):
+    name: str
+    instructions: str
+    opening: str = ""
+    movement: str = ""
+
+
+class PersonalityChange(BaseModel):
+    name: str = ""
+    instructions: str = ""
+    opening: str = ""
+    movement: str = ""
+
+
+class TalkIn(BaseModel):
+    personality_id: str
+
+
+class HeardIn(BaseModel):
+    # What the other person said. Left out when they said nothing.
+    text: str | None = None
+
+
+class MicrophoneIn(BaseModel):
+    on: bool
+
+
 class Hub:
     """Wakes every open screen when something changes."""
 
@@ -96,10 +127,13 @@ def _problem(status: int, message: str, code: str) -> JSONResponse:
 
 
 def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
-               performer: Any, services: Callable[[], dict[str, Voice]]) -> None:
+               performer: Any, services: Callable[[], dict[str, Voice]],
+               journal: Any = None, personalities: Any = None, conversation: Any = None) -> None:
     hub = Hub()
     performer.on_change(hub.changed)
     director.on_change(hub.changed)
+    if conversation:
+        conversation.on_change(hub.changed)
     gesture_names = catalog.names()
     known_gestures = {g["id"] for g in gesture_names}
 
@@ -142,7 +176,12 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             "services": [{"id": s.id, "label": s.label} for s in ready.values()],
             "keys_problem": keys_problem,
             "now": performer.now(),
-            "problem": performer.error or director.notice,
+            "problem": performer.error or director.notice or (journal and journal.problem),
+            "session": journal.session() if journal else None,
+            # Without the instructions, which are long and only needed to edit one.
+            "personalities": [{"id": p.id, "name": p.name}
+                              for p in (personalities.all() if personalities else [])],
+            "talk": conversation.status() if conversation else None,
             # Lets a screen tell the same problem happening again from an old one.
             "problem_number": performer.failures,
         }
@@ -175,6 +214,9 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
 
     @api.post("/api/stop")
     def stop() -> dict[str, bool]:
+        # Stop must leave Reachy silent, so a conversation waits to be resumed.
+        if conversation:
+            conversation.pause()
         director.stop()
         return {"ok": True}
 
@@ -247,6 +289,72 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
     def change_settings(body: VoiceSetting) -> dict[str, bool]:
         director.set_default_voice(body.voice.choice())
         return {"ok": True}
+
+    if journal:
+        @api.post("/api/session")
+        def new_session(body: SessionIn) -> dict[str, Any]:
+            journal.begin(body.code)
+            return journal.session()
+
+    if personalities:
+        @api.get("/api/personalities/{personality_id}")
+        def get_personality(personality_id: str) -> dict[str, Any]:
+            return asdict(personalities.get(personality_id))
+
+        @api.post("/api/personalities")
+        def add_personality(body: PersonalityIn) -> dict[str, Any]:
+            check_gestures([body.movement] if body.movement else [])
+            return asdict(personalities.add(body.name, body.instructions, body.opening,
+                                            body.movement))
+
+        @api.patch("/api/personalities/{personality_id}")
+        def change_personality(personality_id: str, body: PersonalityChange) -> dict[str, Any]:
+            check_gestures([body.movement] if body.movement else [])
+            changes = {name: getattr(body, name) for name in body.model_fields_set}
+            return asdict(personalities.update(personality_id, **changes))
+
+        @api.delete("/api/personalities/{personality_id}")
+        def delete_personality(personality_id: str) -> dict[str, bool]:
+            personalities.delete(personality_id)
+            return {"ok": True}
+
+    if conversation:
+        @api.post("/api/talk/start")
+        def start_talking(body: TalkIn) -> dict[str, bool]:
+            conversation.start(body.personality_id)
+            return {"ok": True}
+
+        @api.post("/api/talk/pause")
+        def pause_talking() -> dict[str, bool]:
+            conversation.pause()
+            return {"ok": True}
+
+        @api.post("/api/talk/resume")
+        def resume_talking() -> dict[str, bool]:
+            conversation.resume()
+            return {"ok": True}
+
+        @api.post("/api/talk/heard")
+        def answer_for_them(body: HeardIn) -> dict[str, bool]:
+            conversation.tell(body.text)
+            return {"ok": True}
+
+        @api.put("/api/talk/microphone")
+        def use_microphone(body: MicrophoneIn) -> dict[str, bool]:
+            conversation.use_microphone(body.on)
+            return {"ok": True}
+
+        @api.put("/api/talk/camera")
+        def use_camera(body: MicrophoneIn) -> dict[str, bool]:
+            conversation.use_camera(body.on)
+            # Kept, so that whoever chose to switch the camera off does not have to do it again.
+            store.update_settings(camera=conversation.status()["camera"])
+            return {"ok": True}
+
+        @api.post("/api/talk/end")
+        def end_talking() -> dict[str, bool]:
+            conversation.end()
+            return {"ok": True}
 
     @api.websocket("/ws")
     async def live(ws: WebSocket) -> None:

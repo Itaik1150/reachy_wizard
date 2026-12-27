@@ -324,7 +324,8 @@ def test_a_clip_is_sent_whole_at_the_speakers_own_rate(tmp_path):
     sent = np.concatenate(robot.pushed)
     assert sent.dtype == np.float32 and sent.shape == (24000,)
     assert np.argmax(np.abs(np.fft.rfft(sent))) / 1.5 == pytest.approx(440, abs=1)
-    assert np.abs(sent).max() == pytest.approx(16000 / 32768, abs=0.02)
+    # Recorded at half of full scale, and raised to nearly all the speaker takes.
+    assert np.abs(sent).max() == pytest.approx(0.95, abs=0.02)
 
 
 def test_sound_too_high_for_the_speaker_is_left_out_not_folded_back(tmp_path):
