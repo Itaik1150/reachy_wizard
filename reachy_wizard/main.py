@@ -48,7 +48,7 @@ class ReachyWizard(ReachyMiniApp):
         personalities = Personalities(home)
         conversation = Conversation(
             director, performer, personalities, lambda: services.key("openai"), catalog,
-            lambda heard, deaf: Ears(reachy_mini, heard, deaf), journal.note,
+            lambda heard, deaf, speaking: Ears(reachy_mini, heard, deaf, speaking), journal.note,
             # Older Reachy software has no camera pictures to give.
             eyes=getattr(reachy_mini.media, "get_frame_jpeg", None),
             seeing=bool(store.settings().get("camera")))

@@ -1,4 +1,5 @@
 import json
+import random
 import threading
 import time
 
@@ -9,7 +10,10 @@ import pytest
 from reachy_wizard.gestures import Catalog
 from reachy_wizard.personalities import Personalities
 from reachy_wizard.store import StoreError
-from reachy_wizard.talk import NO_KEY, OPEN, SILENCE, Conversation, Hearing, Mind, Segmenter
+from reachy_wizard.performer import REST
+from reachy_wizard.talk import (
+    NO_KEY, OPEN, SILENCE, Conversation, Hearing, Mind, Segmenter, listening_pose,
+)
 from reachy_wizard.voices import VoiceError
 from tests.test_director import OFFLINE, Rig, until
 from tests.test_gestures import FakeLibrary
@@ -75,8 +79,8 @@ def test_a_noisy_room_is_got_used_to_and_speech_is_still_found():
 
 
 class FakeEars:
-    def __init__(self, heard, deaf):
-        self.heard, self.deaf, self.on = heard, deaf, False
+    def __init__(self, heard, deaf, speaking):
+        self.heard, self.deaf, self.speaking, self.on = heard, deaf, speaking, False
 
     def start(self):
         self.on = True
@@ -115,11 +119,12 @@ class FakeMind:
 class TalkRig(Rig):
     def __init__(self, home, key=None):
         super().__init__(home)
-        self.busy = False
+        self.busy, self.leans = False, []
         self.performer.busy = lambda: self.busy
+        self.performer.lean = lambda pose=None, seconds=0.9: self.leans.append(pose)
         self.people = Personalities(home)
         self.catalog = Catalog(FakeLibrary({"cheerful1": "Happy."}),
-                               FakeLibrary({"nod": "Nod.", "simple_nod": "A small nod."}))
+                               FakeLibrary({"nod": "Nod."}))
         self.hearing, self.mind, self.notes, self.ears = FakeHearing(), FakeMind(), [], []
         self.picture = b"\xff\xd8 a jpeg"
         given = {"eyes": lambda: self.picture}
@@ -130,15 +135,15 @@ class TalkRig(Rig):
         self.friend = self.people.add("חבר", "משחקים בכדור דמיוני.", "היי! רוצה לשחק?")
         self.free = self.people.add("חופשי", "מדברים על מה שבא.")
 
-    def make_ears(self, heard, deaf):
-        self.ears.append(FakeEars(heard, deaf))
+    def make_ears(self, heard, deaf, speaking):
+        self.ears.append(FakeEars(heard, deaf, speaking))
         return self.ears[-1]
 
     def said(self):
-        return [(text, gestures) for text, wav, gestures, _ in self.performer.played if wav]
+        return [(text, gestures) for text, _, gestures, _ in self.performer.played]
 
-    def nods(self):
-        return [gestures for _, wav, gestures, _ in self.performer.played if wav is None]
+    def leaning(self):
+        return bool(self.leans) and self.leans[-1] is not None
 
     def state(self):
         return self.talk.status()["state"]
@@ -357,22 +362,92 @@ def test_the_picture_goes_with_the_last_thing_said():
     assert seen["messages"] == [{"role": "system", "content": "הוראות"}, *turns]
 
 
-def test_reachy_nods_as_soon_as_it_has_heard_something(rig):
+def test_reachy_leans_in_while_somebody_speaks_and_until_it_answers(rig):
     rig.talk.start(rig.friend.id)
     until(lambda: rig.state() == "listening")
-    assert rig.nods() == []
+    assert not rig.leaning()
     rig.mind.gate = threading.Event()
-    rig.hear()
+    rig.ears[0].speaking(True)
+    assert rig.leaning()
+    rig.hear()  # the ears hand over what was said, and then say that the speaking is over
+    rig.ears[0].speaking(False)
     until(lambda: rig.state() == "thinking")
-    assert rig.nods() == [["dance:simple_nod"]] and len(rig.said()) == 1  # before the answer
+    assert rig.leaning() and len(rig.said()) == 1
     rig.mind.gate.set()
     until(lambda: len(rig.said()) == 2 and rig.state() == "listening")
-    rig.mind.gate = None
+    assert not rig.leaning()  # let go as Reachy starts to speak
+    assert len(rig.performer.played) == 2  # leaning is no movement of its own
+
+
+def test_a_noise_that_was_no_answer_lets_reachy_sit_back(rig):
+    rig.talk.start(rig.friend.id)
+    until(lambda: rig.state() == "listening")
+    rig.ears[0].speaking(True)
+    rig.ears[0].speaking(False)
+    assert rig.leans[-2] is not None and not rig.leaning()
+    rig.hearing.next = "..."  # sound with no words in it
+    rig.ears[0].speaking(True)
+    rig.hear()
+    rig.ears[0].speaking(False)
+    until(lambda: rig.state() == "listening" and not rig.leaning())
+
+
+def test_a_pressed_answer_and_a_pause_move_reachy_too(rig):
+    rig.talk.start(rig.friend.id)
+    until(lambda: rig.state() == "listening")
+    rig.mind.gate = threading.Event()
     rig.talk.tell("כן")
-    until(lambda: len(rig.said()) == 3)
-    assert len(rig.nods()) == 2
-    # The nod is Reachy moving, not Reachy speaking: it is no part of what was said.
-    assert [t["who"] for t in rig.talk.status()["turns"]] == ["reachy", "person", "reachy", "person", "reachy"]
+    assert rig.leaning()
+    rig.talk.pause()
+    assert not rig.leaning()
+    rig.mind.gate.set()
+
+
+def test_no_two_leans_are_alike():
+    chance = random.Random(3)
+    poses = [listening_pose(chance, side) for side in (1, -1, 1, 1)]
+    for head, antennas, body in poses:
+        turned = np.degrees(np.arccos(np.clip((np.trace(head[:3, :3]) - 1) / 2, -1, 1)))
+        assert 2 < turned < 10 and np.allclose(head[:3, 3], 0) and body == 0.0  # small, in place
+        assert np.all(np.abs(antennas) >= np.abs(REST[1])) and np.all(np.abs(antennas) < 0.45)
+    assert len({tuple(np.round(head, 4).ravel()) for head, _, _ in poses}) == 4
+    rolls = [head[2, 1] for head, _, _ in poses]
+    assert rolls[0] * rolls[1] < 0 and rolls[2] * rolls[3] > 0  # the side is the one asked for
+
+
+def test_a_room_louder_than_expected_is_learned_within_seconds_not_taken_for_speech():
+    chance = np.random.default_rng(1)
+    def room(seconds):
+        return chance.normal(0, 0.004, round(16000 * seconds)).astype(np.float32)
+    def voice(seconds):
+        # Words with short gaps between them, as loud as a person across a table.
+        t = np.arange(round(16000 * seconds)) / 16000
+        return (room(seconds) + 0.08 * np.sin(2 * np.pi * 220 * t) * (np.sin(2 * np.pi * 1.5 * t) > -0.6)
+                ).astype(np.float32)
+    s = Segmenter(16000)
+    # A fan, an air conditioner, a busy corridor: eight times louder than the quietest room.
+    assert s.feed(room(0.7)) == [] and s.speaking  # believed at first
+    assert s.feed(room(0.6)) == [] and not s.speaking  # and then known for what it is
+    assert s.feed(room(1.2)) == []
+    said = s.feed(np.concatenate([room(0.5), voice(2.0), room(1.5)]))
+    assert len(said) == 1 and 2.0 < len(said[0]) / 16000 < 3.2
+    assert s.feed(room(3.0)) == []
+    # Speech that starts in the very first moment is still heard whole.
+    s = Segmenter(16000)
+    said = s.feed(np.concatenate([room(0.2), voice(3.0), room(1.5)]))
+    assert len(said) == 1 and 3.0 < len(said[0]) / 16000 < 4.2
+
+
+def test_the_segmenter_knows_when_somebody_is_speaking():
+    s = Segmenter(16000)
+    quiet, loud = np.zeros(1600, np.float32), np.full(1600, 0.05, np.float32)
+    s.feed(quiet)
+    assert not s.speaking
+    s.feed(loud)  # a tenth of a second could be a click
+    assert not s.speaking
+    s.feed(np.tile(loud, 4))
+    assert s.speaking
+    assert len(s.feed(np.tile(quiet, 10))) == 1 and not s.speaking
 
 
 def test_the_opening_sentence_comes_with_its_own_movement(rig):

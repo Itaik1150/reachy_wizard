@@ -92,6 +92,9 @@ class Performer:
         self._robot, self._sound, self._catalog = robot, sound, catalog
         self._settle_time, self._blend_time = settle, blend
         self._pose = REST
+        # Where Reachy waits between sentences, how long it takes to get there, and the place
+        # it last finished going to.
+        self._wait_at, self._ease, self._settled = REST, settle, REST
         self._changed = threading.Condition()
         self._next: _Job | None = None
         self._current: _Job | None = None
@@ -114,6 +117,17 @@ class Performer:
             self._next = _Job(text, wav, gestures, sentence_id)
             self._changed.notify_all()
 
+    def lean(self, pose: tuple[Any, Any, float] | None = None, seconds: float = 0.9) -> None:
+        """Wait in this pose between sentences, for example leaning in to listen.
+
+        It is no sentence: nothing is interrupted, and Reachy does not count as busy. Without a
+        pose, Reachy goes back to its usual rest.
+        """
+        with self._changed:
+            self._wait_at = REST if pose is None else pose
+            self._ease = self._settle_time if pose is None else seconds
+            self._changed.notify_all()
+
     def stop(self) -> None:
         with self._changed:
             self._next = None
@@ -124,6 +138,7 @@ class Performer:
     def close(self) -> None:
         self.stop()
         with self._changed:
+            self._wait_at = REST
             self._closed = True
             self._changed.notify_all()
         self._thread.join(timeout=self._settle_time + 3)
@@ -144,11 +159,20 @@ class Performer:
         while True:
             with self._changed:
                 self._current = None
-                self._changed.wait_for(lambda: self._next or self._closed)
-                if self._next is None:
+                self._changed.wait_for(lambda: self._next or self._closed
+                                       or self._settled is not self._wait_at)
+                if self._next is None and self._closed:
                     return
                 job, self._next = self._next, None
                 self._current = job
+            if job is None:
+                # Only the place to wait has changed.
+                try:
+                    self._go_to_rest()
+                except Exception:
+                    log.exception("Could not change pose")
+                    self._settled = self._wait_at
+                continue
             error = None
             try:
                 self._play(job)
@@ -207,15 +231,18 @@ class Performer:
                     return
 
     def _go_to_rest(self, cancelled: threading.Event | None = None) -> None:
-        begin, origin = time.monotonic(), self._pose
-        if _same(origin, REST):
-            return
-        while (elapsed := time.monotonic() - begin) < self._settle_time:
-            part = elapsed / self._settle_time
-            self._send(_mix(origin, REST, part * part * (3 - 2 * part)))
-            if cancelled.wait(TICK) if cancelled else (time.sleep(TICK) or self._next):
-                return
-        self._send(REST)
+        begin, origin, target = time.monotonic(), self._pose, self._wait_at
+        seconds = self._settle_time if target is REST else self._ease
+        if not _same(origin, target):
+            while (elapsed := time.monotonic() - begin) < seconds:
+                part = elapsed / seconds
+                self._send(_mix(origin, target, part * part * (3 - 2 * part)))
+                if cancelled.wait(TICK) if cancelled else (
+                        time.sleep(TICK) or self._next or self._wait_at is not target):
+                    return
+            self._send(target)
+        # Also when contact was lost on the way, so that it is tried once and not for ever.
+        self._settled = target
 
     def _send(self, pose: tuple[Any, Any, float]) -> None:
         head, antennas, body_yaw = pose

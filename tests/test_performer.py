@@ -385,3 +385,30 @@ def test_every_failure_is_counted_even_with_the_same_words(tmp_path, robot):
         p.perform("x", clip, [])
         wait_idle(p)
         assert (p.error, p.failures) == ("No speaker.", expected)
+
+
+def test_leaning_is_a_quiet_place_to_wait_not_a_sentence(robot, tmp_path):
+    p = make(robot, FakeSound())
+    lean = (np.eye(4), np.array([-0.4, 0.4]), 0.1)
+    p.lean(lean, seconds=0.1)
+    assert not p.busy() and p.now() is None
+    deadline = time.monotonic() + 2
+    while not (robot.targets and np.allclose(robot.targets[-1][2], [-0.4, 0.4])):
+        assert time.monotonic() < deadline, "never leaned"
+        time.sleep(0.01)
+    took = robot.targets[-1][0] - robot.targets[0][0]
+    assert 0.05 < took < 0.5 and len(robot.targets) > 5  # eased into, not jumped to
+    sent = len(robot.targets)
+    time.sleep(0.1)
+    assert len(robot.targets) == sent  # and then it holds still
+    # A sentence plays as always, and Reachy comes back to the lean afterwards.
+    p.perform("hi", write_tone(tmp_path / "a.wav", 0.2, 440), ["short"])
+    wait_idle(p)
+    time.sleep(0.3)
+    assert np.allclose(robot.targets[-1][2], [-0.4, 0.4]) and not robot.at_rest()
+    p.lean(None)
+    deadline = time.monotonic() + 2
+    while not robot.at_rest():
+        assert time.monotonic() < deadline, "never sat back"
+        time.sleep(0.01)
+    p.close()

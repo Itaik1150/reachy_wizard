@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import queue
+import random
 import threading
 import time
 import wave
@@ -24,6 +25,9 @@ from typing import Any
 import httpx
 import numpy as np
 
+from reachy_mini.utils import create_head_pose
+
+from .performer import REST
 from .personalities import Personalities, Personality
 from .store import StoreError, clean_text
 from .voices import VoiceError, _Service
@@ -39,9 +43,19 @@ NO_KEY = "Add OPENAI_API_KEY to keys.json to hold a conversation."
 # Stands for a turn in which the other person said nothing.
 SILENCE = "(no answer)"
 MAX_OPTIONS = 4
-# A small nod as soon as something was heard, so the wait for the answer does not look like
-# nothing happened.
-HEARD = "dance:simple_nod"
+
+
+def listening_pose(chance: random.Random, side: int) -> tuple[Any, Any, float]:
+    """A small lean towards whoever is speaking, never quite the same twice.
+
+    `side` is 1 or -1. Everything stays within a few degrees: it should look like attention,
+    not like a gesture.
+    """
+    head = create_head_pose(roll=side * chance.uniform(3, 7), pitch=chance.uniform(-3, 2),
+                            yaw=side * chance.uniform(-2, 5), degrees=True)
+    # Further out only: upright antennas shake.
+    antennas = np.array(REST[1]) * [chance.uniform(1, 2.4), chance.uniform(1, 2.4)]
+    return head, antennas, 0.0
 NO_MICROPHONE = "Can't use Reachy's microphone. Is another app using it?"
 FRAME = (
     "You are the voice of Reachy Mini, a small robot with a head and two antennas and no arms "
@@ -91,7 +105,14 @@ class Segmenter:
         self._rest = np.zeros(0, np.float32)
         self._before: deque[Any] = deque(maxlen=self._lead)
         self._speech: list[Any] | None = None
+        # How loud each piece was: of the moments before speech, then of the speech itself.
+        self._levels: deque[float] | list[float] = deque(maxlen=self._lead)
         self._loud = self._voiced = self._silent = 0
+
+    @property
+    def speaking(self) -> bool:
+        """Whether somebody is in the middle of saying something. A click or a cough is not."""
+        return self._speech is not None and self._voiced >= self._shortest
 
     def feed(self, sound: Any) -> list[Any]:
         """Add sound, as samples between -1 and 1. Returns whatever was finished being said."""
@@ -108,11 +129,23 @@ class Segmenter:
             # Quiet is believed at once, noise only slowly: a word must not become the room.
             self._noise += (level - self._noise) * (0.2 if level < self._noise else 0.01)
             self._before.append(piece)
+            self._levels.append(level)
             self._loud = self._loud + 1 if loud else 0
             if self._loud >= 5:
                 self._speech, self._voiced, self._silent = list(self._before), self._loud, 0
+                self._levels = list(self._levels)
             return None
         self._speech.append(piece)
+        self._levels.append(level)
+        if len(self._levels) >= 50:
+            # A person pauses between words, and the quietest tenth of what they say is the
+            # room. When that is louder than the room was thought to be, as when a fan started
+            # or the conversation has only just begun, the room is what was heard.
+            room = float(np.percentile(self._levels, 10))
+            if room > self._noise:
+                self._noise = room
+                bar = max(room * 3, self._least)
+                loud, self._voiced = level > bar, sum(1 for was in self._levels if was > bar) - loud
         self._voiced += loud
         self._silent = 0 if loud else self._silent + 1
         too_long = len(self._speech) >= self._longest
@@ -132,8 +165,11 @@ class Segmenter:
 class Ears:
     """Reads Reachy's microphone and hands over each thing somebody said."""
 
-    def __init__(self, robot: Any, heard: Callable[[Any, int], None], deaf: Callable[[], bool]):
+    def __init__(self, robot: Any, heard: Callable[[Any, int], None], deaf: Callable[[], bool],
+                 speaking: Callable[[bool], None] | None = None):
+        """`speaking` is told when somebody starts to speak, and when that is over."""
         self._media, self._heard, self._deaf = robot.media, heard, deaf
+        self._speaking = speaking or (lambda on: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -155,19 +191,25 @@ class Ears:
     def _listen(self) -> None:
         rate = self._media.get_input_audio_samplerate()
         segmenter = Segmenter(rate)
-        was_deaf = True
+        was_deaf, speaking = True, False
+
+        def tell(now: bool) -> bool:
+            if now != speaking:
+                self._speaking(now)
+            return now
+
         while not self._stop.is_set():
             try:
                 sound = self._media.get_audio_sample()
             except Exception:
                 log.exception("The microphone stopped")
-                return
+                break
             if sound is None:
                 self._stop.wait(0.01)
                 continue
             # Read even while deaf, so that old sound never waits in the line.
             if self._deaf():
-                was_deaf = True
+                was_deaf, speaking = True, tell(False)
                 continue
             if was_deaf:
                 segmenter.reset()
@@ -175,7 +217,11 @@ class Ears:
             for said in segmenter.feed(sound[:, 0] if sound.ndim == 2 else sound):
                 log.info("Heard %.1f seconds of sound, as loud as %.4f", len(said) / rate,
                          float(np.sqrt(np.mean(said * said))))
+                # Before the news that the speaking is over, so that Reachy is seen to keep
+                # attending while the answer is made.
                 self._heard(said, rate)
+            speaking = tell(segmenter.speaking)
+        tell(False)
 
 
 class _OpenAI(_Service):
@@ -272,6 +318,7 @@ class Conversation:
         self._turns: list[dict[str, str]] = []
         self._options: list[str] = []
         self._microphone = True
+        self._chance, self._side = random.Random(), 1
         # `eyes` gives a JPEG of what Reachy sees. `seeing` is whether the model is shown it.
         self._eyes, self._seeing = eyes, bool(seeing and eyes)
         self._ears: Any = None
@@ -306,7 +353,7 @@ class Conversation:
         personality = self._personalities.get(personality_id)
         self._services()
         self.end()
-        ears = self._make_ears(self._heard, self._deaf)
+        ears = self._make_ears(self._heard, self._deaf, self._attend)
         ears.start()
         self._note("conversation_began", personality=personality.name,
                    instructions=personality.instructions, opening=personality.opening,
@@ -327,6 +374,7 @@ class Conversation:
                 return
             self._run += 1
             self._state = "paused"
+        self._performer.lean(None)
         self._note("conversation_paused")
         self._changed()
 
@@ -349,7 +397,7 @@ class Conversation:
             self._state, self.problem, self._options = "thinking", None, []
             self._turns = [*self._turns, {"role": "user", "content": text}][-KEPT_TURNS:]
             self._jobs.put(("told", self._run, text))
-        self._nod()
+        self._lean_in()
         self._changed()
 
     def use_microphone(self, on: bool) -> None:
@@ -383,6 +431,7 @@ class Conversation:
             self._state, ears, self._ears = "off", self._ears, None
         if ears:
             ears.stop()
+        self._performer.lean(None)
         self._note("conversation_ended")
         self._changed()
 
@@ -406,12 +455,21 @@ class Conversation:
                 return
             self._state = "hearing"
             self._jobs.put(("heard", self._run, sound, rate))
-        self._nod()
         self._changed()
 
-    def _nod(self) -> None:
-        if self._catalog.get(HEARD) is not None:
-            self._director.preview([HEARD], "Heard something")
+    def _attend(self, speaking: bool) -> None:
+        """Lean in while somebody speaks, and stay there until Reachy answers."""
+        with self._lock:
+            listening = self._state == "listening"
+        if speaking:
+            self._lean_in()
+        elif listening:
+            # It came to nothing: a noise, or words too short to be an answer.
+            self._performer.lean(None)
+
+    def _lean_in(self) -> None:
+        self._side = -self._side if self._chance.random() < 0.7 else self._side
+        self._performer.lean(listening_pose(self._chance, self._side))
 
     def _noticed(self, event: str, **fields: Any) -> None:
         """Whatever Reachy says is part of the conversation, also when a person chose it."""
@@ -425,6 +483,8 @@ class Conversation:
                 # The person running the app spoke for Reachy: drop any answer on its way.
                 self._run += 1
                 self._state = "listening"
+        # The sentence's own movement starts from the lean, and ends at rest.
+        self._performer.lean(None)
         self._changed()
 
     def _work(self) -> None:
@@ -464,6 +524,8 @@ class Conversation:
                 self._turns = [*self._turns, {"role": "user", "content": text}][-KEPT_TURNS:]
                 self._options = []
             self._state = "thinking" if words else "listening"
+        if not words:
+            self._performer.lean(None)
         self._changed()
         if words:
             self._note("heard", text=text, by="microphone", seconds=round(len(sound) / rate, 2),
@@ -488,6 +550,7 @@ class Conversation:
                 return
             self._state, self._options = "speaking", options
         self._changed()
+        # Reachy keeps leaning in while the voice is made. `_noticed` lets go as it starts to speak.
         self._director.say(text, gestures=gestures, source="conversation")
         while self._performer.busy() and run == self._run:
             time.sleep(0.05)
@@ -503,6 +566,7 @@ class Conversation:
                 return
             self._run += 1
             self._state, self.problem = "paused", f"{message} The conversation is paused."
+        self._performer.lean(None)
         self._note("problem", message=message)
         self._changed()
 

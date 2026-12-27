@@ -95,9 +95,8 @@ class Director:
             self._store.update_sentence(sentence_id, audio=clip.name)
         self._perform(turn, sentence.text, clip, sentence.gestures, sentence_id, source="saved")
 
-    def preview(self, gestures: list[str], text: str = "Movement preview") -> None:
-        """Move without speaking. `text` is what the screens show meanwhile."""
-        self._perform(self._take_turn(), text, None, gestures)
+    def preview(self, gestures: list[str]) -> None:
+        self._perform(self._take_turn(), "Movement preview", None, gestures)
 
     def stop(self) -> None:
         with self._lock:

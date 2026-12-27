@@ -92,8 +92,9 @@ Several people can have the app open at once. Everyone sees the same sentences a
 ### Conversations
 
 With an OpenAI key, Reachy can also talk by itself. A **personality** tells it who it is and what
-to do, for example a game to lead, and can give the first sentence word for word. Reachy nods as
-soon as it has heard an answer, and speaks a few seconds later.
+to do, for example a game to lead, and can give the first sentence word for word. While
+somebody speaks, Reachy leans in a little to listen, and stays so until it answers a few seconds
+later.
 
 | To | Do this |
 |---|---|
