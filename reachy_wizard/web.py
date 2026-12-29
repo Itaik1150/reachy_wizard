@@ -426,6 +426,12 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             store.update_settings(camera=conversation.status()["camera"])
             return {"ok": True}
 
+        @api.put("/api/talk/follow")
+        def use_following(body: MicrophoneIn) -> dict[str, bool]:
+            conversation.use_following(body.on)
+            store.update_settings(follow=conversation.status()["following"])
+            return {"ok": True}
+
         @api.put("/api/talk/quick")
         def answer_sooner(body: MicrophoneIn) -> dict[str, bool]:
             director.use_quick_voice(body.on)

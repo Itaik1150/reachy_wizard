@@ -45,16 +45,22 @@ SILENCE = "(no answer)"
 # Stands for the moment a dance that Reachy was asked for has ended.
 DANCED = "(the dance is over)"
 MAX_OPTIONS = 4
+# Following a voice: how far the head turns to a side, the smallest turn worth making, how many
+# readings of a voice it takes to believe them, how old they may be, and how long the head is
+# left to arrive before the next ones count. Degrees and seconds.
+FAR, NUDGE, ENOUGH, RECENT, ARRIVING = 40.0, 8.0, 4, 1.5, 1.0
 
 
-def listening_pose(chance: random.Random, side: int) -> tuple[Any, Any, float]:
+def listening_pose(chance: random.Random, side: int, facing: float = 0.0
+                   ) -> tuple[Any, Any, float]:
     """A small lean towards whoever is speaking, never quite the same twice.
 
     `side` is 1 or -1. Everything stays within a few degrees: it should look like attention,
-    not like a gesture.
+    not like a gesture. `facing` is where the speaker is, in degrees to the left of straight
+    ahead, for when Reachy knows.
     """
     head = create_head_pose(roll=side * chance.uniform(3, 7), pitch=chance.uniform(-3, 2),
-                            yaw=side * chance.uniform(-2, 5), degrees=True)
+                            yaw=facing + side * chance.uniform(-2, 5), degrees=True)
     # Further out only: upright antennas shake.
     antennas = np.array(REST[1]) * [chance.uniform(1, 2.4), chance.uniform(1, 2.4)]
     return head, antennas, 0.0
@@ -323,7 +329,9 @@ class Conversation:
                  ears: Callable[[Callable[[Any, int], None], Callable[[], bool]], Any],
                  note: Callable[..., None] | None = None,
                  hearing: Any = None, mind: Any = None,
-                 eyes: Callable[[], bytes | None] | None = None, seeing: bool = False):
+                 eyes: Callable[[], bytes | None] | None = None, seeing: bool = False,
+                 compass: Any = None, following: bool = False,
+                 clock: Callable[[], float] = time.monotonic):
         self._director, self._performer, self._personalities = director, performer, personalities
         self._key, self._catalog, self._make_ears = key, catalog, ears
         self._note = note or (lambda event, **fields: None)
@@ -341,6 +349,14 @@ class Conversation:
         self._chance, self._side = random.Random(), 1
         # `eyes` gives a JPEG of what Reachy sees. `seeing` is whether the model is shown it.
         self._eyes, self._seeing = eyes, bool(seeing and eyes)
+        # `compass` tells where a voice comes from. `following` is whether Reachy turns to it.
+        self._compass, self._following = compass, bool(following and compass)
+        self._clock = clock
+        # Where Reachy faces while it listens, whether it is leaning in, the voices heard
+        # lately (when, and where from), and when the head last set off to a new side.
+        self._facing, self._leaning = 0.0, False
+        self._voices: list[tuple[float, float]] = []
+        self._turned = float("-inf")
         self._ears: Any = None
         self._run = 0
         self._spoke = 0.0
@@ -349,6 +365,11 @@ class Conversation:
         self.problem: str | None = None
         self._worker = threading.Thread(target=self._work, name="conversation", daemon=True)
         self._worker.start()
+        self._closed = threading.Event()
+        self._watcher: threading.Thread | None = None
+        if compass:
+            self._watcher = threading.Thread(target=self._watch, name="following", daemon=True)
+            self._watcher.start()
         director.watch(self._noticed)
 
     def on_change(self, listener: Callable[[], None]) -> None:
@@ -365,6 +386,7 @@ class Conversation:
                                "text": t["content"]} for t in self._turns[-SHOWN_TURNS:]],
                     "options": list(self._options), "microphone": self._microphone,
                     "can_see": self._eyes is not None, "camera": self._seeing,
+                    "can_follow": self._compass is not None, "following": self._following,
                     "problem": self.problem}
 
     # What the person running the app does
@@ -398,7 +420,7 @@ class Conversation:
                 return
             self._run += 1
             self._state = "paused"
-        self._performer.lean(None)
+        self._let_go()
         self._note("conversation_paused")
         self._changed()
 
@@ -438,6 +460,13 @@ class Conversation:
         self._note("camera", on=self._seeing)
         self._changed()
 
+    def use_following(self, on: bool) -> None:
+        """With this on, Reachy turns its head towards whoever is speaking."""
+        with self._lock:
+            self._following = bool(on and self._compass)
+        self._note("following", on=self._following)
+        self._changed()
+
     def _look(self) -> bytes | None:
         if not (self._seeing and self._eyes):
             return None
@@ -455,14 +484,17 @@ class Conversation:
             self._state, ears, self._ears = "off", self._ears, None
         if ears:
             ears.stop()
-        self._performer.lean(None)
+        self._let_go()
         self._note("conversation_ended")
         self._changed()
 
     def close(self) -> None:
         self.end()
+        self._closed.set()
         self._jobs.put(None)
         self._worker.join(timeout=3)
+        if self._watcher:
+            self._watcher.join(timeout=3)
 
     # Hearing and answering
 
@@ -489,11 +521,57 @@ class Conversation:
             self._lean_in()
         elif listening:
             # It came to nothing: a noise, or words too short to be an answer.
-            self._performer.lean(None)
+            self._let_go()
 
     def _lean_in(self) -> None:
         self._side = -self._side if self._chance.random() < 0.7 else self._side
-        self._performer.lean(listening_pose(self._chance, self._side))
+        self._leaning = True
+        self._performer.lean(listening_pose(self._chance, self._side, self._facing))
+
+    def _let_go(self) -> None:
+        """Back to rest, facing ahead."""
+        with self._lock:
+            self._facing, self._leaning, self._voices = 0.0, False, []
+        self._performer.lean(None)
+
+    # Turning to the voice
+
+    def _watch(self) -> None:
+        while not self._closed.wait(0.1):
+            try:
+                self._follow()
+            except Exception:
+                log.exception("Could not follow the voice")
+
+    def _follow(self) -> None:
+        """One look at where the voice is, and a turn of the head if it has moved.
+
+        Only while Reachy leans in to somebody speaking: its own voice and other sounds
+        do not count. The head turns once enough readings agree, and by all of the way,
+        so that the next readings say how far off it still is.
+        """
+        with self._lock:
+            listening = self._following and self._leaning and self._state == "listening"
+        if not listening or self._performer.busy():
+            return
+        now = self._clock()
+        if now - self._turned < ARRIVING:
+            return
+        heard = self._compass.voice()
+        with self._lock:
+            if not self._leaning:
+                return
+            if heard is not None:
+                self._voices.append((now, self._facing + heard))
+            self._voices = [(at, where) for at, where in self._voices if now - at <= RECENT]
+            if len(self._voices) < ENOUGH:
+                return
+            places = sorted(where for _, where in self._voices)
+            towards = max(-FAR, min(FAR, places[len(places) // 2]))
+            if abs(towards - self._facing) < NUDGE:
+                return
+            self._facing, self._voices, self._turned = towards, [], now
+            self._performer.lean(listening_pose(self._chance, self._side, towards))
 
     def _noticed(self, event: str, **fields: Any) -> None:
         """Whatever Reachy says is part of the conversation, also when a person chose it."""
@@ -508,7 +586,7 @@ class Conversation:
                 self._run += 1
                 self._state = "listening"
         # The sentence's own movement starts from the lean, and ends at rest.
-        self._performer.lean(None)
+        self._let_go()
         self._changed()
 
     def _work(self) -> None:
@@ -549,7 +627,7 @@ class Conversation:
                 self._options = []
             self._state = "thinking" if words else "listening"
         if not words:
-            self._performer.lean(None)
+            self._let_go()
         self._changed()
         if words:
             self._note("heard", text=text, by="microphone", seconds=round(len(sound) / rate, 2),
@@ -615,7 +693,7 @@ class Conversation:
                 return
             self._run += 1
             self._state, self.problem = "paused", f"{message} The conversation is paused."
-        self._performer.lean(None)
+        self._let_go()
         self._note("problem", message=message)
         self._changed()
 

@@ -445,6 +445,8 @@ function renderTalk() {
   $("talk-camera-row").hidden = !talk.can_see;
   $("talk-quick-row").hidden = !talk.can_be_quick;
   $("talk-quick").checked = talk.quick;
+  $("talk-follow-row").hidden = !talk.can_follow;
+  $("talk-follow").checked = talk.following;
   $("talk-camera").checked = talk.camera;
   const options = JSON.stringify(talk.options);
   if (options !== shownOptions) {
@@ -499,6 +501,8 @@ $("talk-microphone").addEventListener("change", () =>
   attempt(() => call("PUT", "/api/talk/microphone", { on: $("talk-microphone").checked })));
 $("talk-quick").addEventListener("change", () =>
   attempt(() => call("PUT", "/api/talk/quick", { on: $("talk-quick").checked })));
+$("talk-follow").addEventListener("change", () =>
+  attempt(() => call("PUT", "/api/talk/follow", { on: $("talk-follow").checked })));
 $("talk-camera").addEventListener("change", () =>
   attempt(() => call("PUT", "/api/talk/camera", { on: $("talk-camera").checked })));
 

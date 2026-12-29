@@ -647,3 +647,139 @@ def test_stop_during_a_dance_pauses_the_conversation(dancing):
     dancing.busy = False
     time.sleep(0.3)
     assert dancing.state() == "paused" and len(dancing.mind.asked) == asked
+
+
+class FakeCompass:
+    """Says where the voice is: degrees to the left of the head, or None for no voice."""
+
+    def __init__(self):
+        self.where = None
+
+    def voice(self):
+        return self.where
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def following(tmp_path):
+    r = TalkRig(tmp_path)
+    r.talk.close()
+    r.compass, r.clock = FakeCompass(), Clock()
+    r.talk = Conversation(r.d, r.performer, r.people, lambda: None, r.catalog, r.make_ears,
+                          hearing=r.hearing, mind=r.mind, clock=r.clock)
+    # The test takes each look itself, so no watcher runs beside it.
+    r.talk._compass, r.talk._following = r.compass, True
+    yield r
+    r.talk.close()
+    r.d.close()
+
+
+def yaw(pose):
+    turn = np.asarray(pose[0])
+    return float(np.degrees(np.arctan2(turn[1, 0], turn[0, 0])))
+
+
+def looks(rig, times, step=0.1):
+    for _ in range(times):
+        rig.clock.now += step
+        rig.talk._follow()
+
+
+def test_reachy_turns_to_the_voice_once_enough_readings_agree(following):
+    r = following
+    r.talk.start(r.friend.id)
+    until(lambda: r.state() == "listening")
+    r.ears[-1].speaking(True)
+    leans = len(r.leans)
+    r.compass.where = 30.0
+    looks(r, 3)
+    assert len(r.leans) == leans  # three readings are not yet enough
+    looks(r, 1)
+    assert len(r.leans) == leans + 1 and 23 <= yaw(r.leans[-1]) <= 37
+    # The head is on its way: what is heard meanwhile is measured from nowhere certain.
+    r.compass.where = -60.0
+    looks(r, 5)
+    assert len(r.leans) == leans + 1
+    # Arrived. The voice is now straight ahead, so the head stays.
+    r.clock.now += 1.0
+    r.compass.where = 2.0
+    looks(r, 6)
+    assert len(r.leans) == leans + 1
+    # The speaker walks to the other side: measured from where the head now points, and
+    # believed once most of what was heard lately says so.
+    r.compass.where = -50.0
+    looks(r, 4)
+    assert len(r.leans) == leans + 1
+    looks(r, 8)
+    assert len(r.leans) == leans + 2 and -27 <= yaw(r.leans[-1]) <= -13
+
+
+def test_the_head_does_not_turn_further_than_it_should(following):
+    r = following
+    r.talk.start(r.friend.id)
+    until(lambda: r.state() == "listening")
+    r.ears[-1].speaking(True)
+    r.compass.where = 85.0
+    looks(r, 4)
+    assert 33 <= yaw(r.leans[-1]) <= 47
+
+
+def test_nothing_is_followed_without_somebody_speaking(following):
+    r = following
+    r.talk.start(r.friend.id)
+    until(lambda: r.state() == "listening")
+    leans = len(r.leans)
+    r.compass.where = 30.0
+    looks(r, 8)  # a voice in the room, but nobody Reachy is listening to
+    assert len(r.leans) == leans
+    r.ears[-1].speaking(True)
+    r.compass.where = None
+    looks(r, 8)  # leaning in, and no voice to place
+    r.compass.where = 3.0
+    looks(r, 8)  # a voice from straight ahead
+    assert len(r.leans) == leans + 1
+    r.talk.use_following(False)
+    r.compass.where = 30.0
+    looks(r, 8)
+    assert len(r.leans) == leans + 1 and r.talk.status()["following"] is False
+
+
+def test_reachy_faces_ahead_again_after_it_answers(following):
+    r = following
+    r.talk.start(r.friend.id)
+    until(lambda: r.state() == "listening")
+    r.ears[-1].speaking(True)
+    r.compass.where = 30.0
+    looks(r, 4)
+    assert yaw(r.leans[-1]) > 20
+    r.hear()
+    until(lambda: r.said()[-1][0] == "איזה כיף!")
+    until(lambda: r.state() == "listening")
+    assert r.leans[-1] is None
+    r.ears[-1].speaking(True)
+    assert abs(yaw(r.leans[-1])) <= 6  # the next lean starts from straight ahead
+
+
+def test_the_compass_reads_the_robots_own_direction():
+    from reachy_wizard.compass import Compass
+    answers = [httpx.Response(200, json={"angle": 1.0471975512, "speech_detected": True}),
+               httpx.Response(200, json={"angle": 2.6179938780, "speech_detected": True}),
+               httpx.Response(200, json={"angle": 1.0, "speech_detected": False}),
+               httpx.Response(200, json=None), httpx.Response(404, json={"detail": "Not Found"})]
+    def robot(handler):
+        return httpx.Client(transport=httpx.MockTransport(handler), base_url="http://robot")
+
+    compass = Compass(robot(lambda req: answers.pop(0)))
+    assert round(compass.voice()) == 30    # to the left
+    assert round(compass.voice()) == -60   # to the right
+    assert compass.voice() is None         # a sound that is no voice
+    assert compass.voice() is None and compass.works() is False
+    offline = Compass(robot(lambda req: (_ for _ in ()).throw(httpx.ConnectError("down"))))
+    assert offline.voice() is None and offline.works() is False

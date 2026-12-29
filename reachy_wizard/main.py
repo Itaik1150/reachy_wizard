@@ -7,6 +7,7 @@ from pathlib import Path
 
 from reachy_mini import ReachyMini, ReachyMiniApp
 
+from .compass import Compass
 from .director import Director
 from .gestures import Catalog, GesturePicker
 from .journal import Journal
@@ -50,12 +51,16 @@ class ReachyWizard(ReachyMiniApp):
         journal = Journal(home)
         director.watch(journal.note)
         personalities = Personalities(home)
+        compass = Compass()
         conversation = Conversation(
             director, performer, personalities, lambda: services.key("openai"), catalog,
             lambda heard, deaf, speaking: Ears(reachy_mini, heard, deaf, speaking), journal.note,
             # Older Reachy software has no camera pictures to give.
             eyes=getattr(reachy_mini.media, "get_frame_jpeg", None),
-            seeing=bool(store.settings().get("camera")))
+            seeing=bool(store.settings().get("camera")),
+            # Older Reachy software does not say where a voice comes from.
+            compass=compass if compass.works() else None,
+            following=bool(store.settings().get("follow")))
         shows, stage = Shows(home, catalog), Stage(director, performer, catalog, journal.note)
         add_routes(self.settings_app, director, store, catalog, performer, services,
                    journal, personalities, conversation, speaker, shows, stage)
@@ -72,6 +77,7 @@ class ReachyWizard(ReachyMiniApp):
             performer.close()
             sound.close()
             speaker.close()
+            compass.close()
 
 
 if __name__ == "__main__":
