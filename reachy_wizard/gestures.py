@@ -51,8 +51,13 @@ class Catalog:
         return cls(_NoMoves(), _NoMoves())
 
     def names(self) -> list[dict[str, str]]:
-        return [{"id": i, "label": _label(name), "kind": kind}
-                for i, (kind, name) in self._ids.items()]
+        return [{"id": i, "label": self._name(i), "kind": kind}
+                for i, (kind, _) in self._ids.items()]
+
+    def _name(self, gesture_id: str) -> str:
+        kind, name = self._ids[gesture_id]
+        given = getattr(self._libraries[kind], "name", lambda _: None)(name)
+        return given or _label(name)
 
     def get(self, gesture_id: str) -> Any | None:
         if gesture_id not in self._ids:
@@ -62,8 +67,8 @@ class Catalog:
 
     def shows(self) -> list[tuple[str, str, float]]:
         """The dances that are a show of their own: id, name, and how many seconds each lasts."""
-        return [(i, _label(name), float(self.get(i).duration))
-                for i, (kind, name) in self._ids.items() if kind in ("own", "song")]
+        return [(i, self._name(i), float(self.get(i).duration))
+                for i, (kind, _) in self._ids.items() if kind in ("own", "song")]
 
     def sound(self, gesture_id: str) -> Path | None:
         """The movement's own sound, which only some have."""
@@ -115,6 +120,17 @@ class OwnMoves:
 
     def list_moves(self) -> list[str]:
         return list(self._files)
+
+    def name(self, name: str) -> str | None:
+        """What to call the dance: the first line of a text file beside it, if there is one.
+
+        Marionette's own names are for file names. A dance to a Hebrew song wants its real name.
+        """
+        try:
+            lines = self._files[name].with_suffix(".txt").read_text(encoding="utf-8-sig").split("\n")
+        except (OSError, ValueError):
+            return None
+        return lines[0].strip()[:60] or None
 
     def get(self, name: str) -> Any:
         from reachy_mini.motion.recorded_move import RecordedMove

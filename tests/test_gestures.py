@@ -168,4 +168,9 @@ def test_dances_recorded_on_this_robot_are_found_with_their_sound(tmp_path):
     assert {"id": "own:uga-uga", "label": "Uga uga", "kind": "own"} in catalog.names()
     assert catalog.sound("own:uga-uga") == data / "uga-uga.wav"
     assert "own:" not in catalog.menu()
+    assert catalog.shows() == [("own:quiet-one", "Quiet one", 0.5), ("own:uga-uga", "Uga uga", 0.5)]
+    # A text file beside a dance gives it its real name.
+    (data / "uga-uga.txt").write_text("עוגה עוגה\nשיר ילדים", encoding="utf-8")
+    assert {"id": "own:uga-uga", "label": "עוגה עוגה", "kind": "own"} in catalog.names()
+    assert catalog.shows()[1] == ("own:uga-uga", "עוגה עוגה", 0.5)
     assert OwnMoves(tmp_path / "nothing here").list_moves() == []
