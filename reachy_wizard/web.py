@@ -254,6 +254,12 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
         director.dance(body.id, dances[body.id], catalog.sound(body.id))
         return {"ok": True}
 
+    @api.post("/api/dance/stop")
+    def stop_dance() -> dict[str, bool]:
+        # Only the dance: a conversation it was part of goes on.
+        director.stop()
+        return {"ok": True}
+
     @api.post("/api/sections")
     def add_section(body: SectionIn) -> dict[str, Any]:
         return asdict(store.add_section(body.name))

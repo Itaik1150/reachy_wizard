@@ -212,7 +212,7 @@ function renderDances() {
   $("dance-stop").hidden = !dancing;
 }
 
-$("dance-stop").addEventListener("click", () => stop());
+$("dance-stop").addEventListener("click", () => attempt(() => call("POST", "/api/dance/stop")));
 
 // Volume
 
@@ -376,6 +376,7 @@ const TALK_STATES = {
   hearing: "Heard something…",
   thinking: "Thinking…",
   speaking: "Speaking",
+  dancing: "Dancing",
   paused: "Paused. Reachy is not listening.",
 };
 let shownPeople = null;

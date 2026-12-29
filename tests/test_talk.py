@@ -12,6 +12,7 @@ from reachy_wizard.personalities import Personalities
 from reachy_wizard.store import StoreError
 from reachy_wizard.performer import REST
 from reachy_wizard.talk import (
+    DANCED,
     NO_KEY, OPEN, SILENCE, Conversation, Hearing, Mind, Segmenter, listening_pose,
 )
 from reachy_wizard.voices import VoiceError
@@ -506,7 +507,7 @@ def test_the_mind_sends_the_conversation_and_reads_the_answer():
     seen = {}
     mind = answer_with('{"say": " איזה כיף! ", "movement": "emotion:cheerful1"}', seen)
     turns = [{"role": "assistant", "content": "היי"}, {"role": "user", "content": "שלום"}]
-    assert mind.answer("הוראות", turns, lambda m: True) == ("איזה כיף!", ["emotion:cheerful1"], [])
+    assert mind.answer("הוראות", turns, lambda m: True) == ("איזה כיף!", ["emotion:cheerful1"], [], "")
     assert seen["messages"] == [{"role": "system", "content": "הוראות"}, *turns]
     assert seen["response_format"] == {"type": "json_object"}
     answer_with('{"say": "היי"}', seen).answer("הוראות", [], lambda m: True)
@@ -546,3 +547,97 @@ def test_openai_problems_arrive_as_plain_messages():
 
     with pytest.raises(VoiceError, match="Can't reach OpenAI"):
         Hearing(KEY, client(offline)).words(sound(0.3, 0.1), RATE)
+
+
+def test_the_mind_passes_on_the_show_it_chose():
+    said = '{"say": "יאללה!", "show": " own:uga-uga "}'
+    assert answer_with(said).answer("", [], lambda m: True)[3] == "own:uga-uga"
+    assert answer_with('{"say": "היי", "show": 7}').answer("", [], lambda m: True)[3] == ""
+
+
+class Shows:
+    """A catalog that also has dances with music."""
+
+    def __init__(self, inner, music):
+        self._inner, self._music = inner, music
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def shows(self):
+        return [("own:uga-uga", "Uga uga", 37.1), ("song:las-ketchup", "Las ketchup", 15.0)]
+
+    def sound(self, gesture_id):
+        return self._music if gesture_id == "own:uga-uga" else None
+
+
+@pytest.fixture
+def dancing(tmp_path):
+    r = TalkRig(tmp_path)
+    music = tmp_path / "uga.wav"
+    music.write_bytes(b"song")
+    r.talk._catalog = Shows(r.catalog, music)
+    r.music = music
+    yield r
+    r.talk.close()
+    r.d.close()
+
+
+def test_the_model_is_told_which_dances_it_can_start(dancing):
+    dancing.talk.start(dancing.friend.id)
+    until(lambda: dancing.state() == "listening")
+    dancing.talk.tell("תרקוד לי")
+    until(lambda: dancing.mind.asked)
+    instructions = dancing.mind.asked[-1][0]
+    assert "own:uga-uga: Uga uga, 37 seconds" in instructions
+    assert "song:las-ketchup: Las ketchup, 15 seconds" in instructions
+
+
+def test_reachy_dances_when_asked_and_says_something_after(dancing):
+    perform = dancing.performer.perform
+
+    def performing(text, wav, gestures, sentence_id=None, dance=False):
+        perform(text, wav, gestures, sentence_id, dance)
+        dancing.busy = dance  # a dance lasts until the test ends it
+
+    dancing.performer.perform = performing
+    dancing.talk.start(dancing.friend.id)
+    until(lambda: dancing.state() == "listening")
+    dancing.mind.reply = ("יאללה, עוגה עוגה!", [], [], "own:uga-uga")
+    dancing.talk.tell("עוגה עוגה")
+    until(lambda: dancing.state() == "dancing")
+    assert dancing.performer.played[-1] == ("Uga uga", dancing.music, ["own:uga-uga"], "own:uga-uga")
+    assert dancing.performer.danced is True and dancing.talk._deaf()
+    # What it says after the dance is no new dance, even if the model asks for one.
+    dancing.mind.reply = ("איזה כיף היה!", [], ["עוד"], "own:uga-uga")
+    dancing.busy = False
+    until(lambda: dancing.said()[-1][0] == "איזה כיף היה!")
+    until(lambda: dancing.state() == "listening")
+    assert dancing.mind.asked[-1][1][-1] == {"role": "user", "content": DANCED}
+    assert [p[0] for p in dancing.performer.played].count("Uga uga") == 1
+    answered = [f for e, f in dancing.notes if e == "answered"]
+    assert answered[-2]["show"] == "own:uga-uga" and answered[-1]["show"] == ""
+
+
+def test_a_dance_that_is_not_on_the_list_is_not_started(dancing):
+    dancing.talk.start(dancing.friend.id)
+    until(lambda: dancing.state() == "listening")
+    dancing.mind.reply = ("יאללה!", [], [], "song:made-up")
+    dancing.talk.tell("תרקוד")
+    until(lambda: dancing.said()[-1][0] == "יאללה!")
+    until(lambda: dancing.state() == "listening")
+    assert all(p[3] is None for p in dancing.performer.played)
+
+
+def test_stop_during_a_dance_pauses_the_conversation(dancing):
+    dancing.talk.start(dancing.friend.id)
+    until(lambda: dancing.state() == "listening")
+    dancing.mind.reply = ("יאללה!", [], [], "own:uga-uga")
+    dancing.talk.tell("עוגה עוגה")
+    until(lambda: dancing.performer.played[-1][3] == "own:uga-uga")
+    dancing.busy = True
+    asked = len(dancing.mind.asked)
+    dancing.talk.pause()
+    dancing.busy = False
+    time.sleep(0.3)
+    assert dancing.state() == "paused" and len(dancing.mind.asked) == asked

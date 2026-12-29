@@ -42,6 +42,8 @@ ECHO = 0.4
 NO_KEY = "Add OPENAI_API_KEY to keys.json to hold a conversation."
 # Stands for a turn in which the other person said nothing.
 SILENCE = "(no answer)"
+# Stands for the moment a dance that Reachy was asked for has ended.
+DANCED = "(the dance is over)"
 MAX_OPTIONS = 4
 
 
@@ -69,11 +71,22 @@ FRAME = (
     "gently, make it easier, or move on. Never mention that message.\n"
     'Answer with a JSON object and nothing else: {"say": "<what Reachy says now>", '
     '"movement": "<one id from the list below, or an empty string>", "answers": ["<up to four '
-    'short things the person is most likely to say back, in their own words>"]}. Choose the '
+    'short things the person is most likely to say back, in their own words>"], "show": "<one '
+    'id from the list of shows below, or an empty string>"}. Choose the '
     "movement a warm, lively speaker would make, and a dance only for playful or celebratory "
     "moments. The answers are shown as buttons to someone who can press one when the "
-    "microphone misses what was said.\n\n"
-    "Movements:\n%s\n\nInstructions for this conversation:\n%s"
+    "microphone misses what was said.\n"
+    "Shows are whole dances with music that Reachy performs after saying its sentence. Start "
+    "one only when the person asks Reachy to dance, or agrees to. When they ask for a dance "
+    "without naming one, offer two or three from the list, the shorter ones first, calling each "
+    "by the name a child would know it by in the conversation's language, put those names in "
+    "the answers, and wait for their choice. When they have chosen, say one short eager "
+    'sentence and give the id as "show". Leave "show" empty in every other answer, and say '
+    "so kindly when asked for a dance that is not on the list.\n"
+    f'A message that is exactly "{DANCED}" means Reachy has just finished dancing: say one '
+    "short happy sentence about it and go on with the conversation. Never mention that "
+    "message.\n\n"
+    "Movements:\n%s\n\nShows:\n%s\n\nInstructions for this conversation:\n%s"
 )
 OPEN = "(The conversation starts now. Greet the person and begin.)"
 SEEING = (
@@ -261,8 +274,8 @@ class Mind(_OpenAI):
 
     def answer(self, instructions: str, turns: list[dict[str, str]],
                known: Callable[[str], bool], picture: bytes | None = None
-               ) -> tuple[str, list[str], list[str]]:
-        """What to say, the movement to make, and what the person may say back.
+               ) -> tuple[str, list[str], list[str], str]:
+        """What to say, the movement to make, what the person may say back, and a show to start.
 
         `picture` is a JPEG of what Reachy sees as the last thing was said.
         """
@@ -283,7 +296,7 @@ class Mind(_OpenAI):
         try:
             answer = json.loads(reply.json()["choices"][0]["message"]["content"])
             say, movement = str(answer["say"]).strip(), answer.get("movement")
-            likely = answer.get("answers")
+            likely, show = answer.get("answers"), answer.get("show")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise self._failed() from None
         if not say:
@@ -291,13 +304,14 @@ class Mind(_OpenAI):
         options = [o.strip()[:60] for o in likely if isinstance(o, str) and o.strip()] \
             if isinstance(likely, list) else []
         return (say, [movement] if isinstance(movement, str) and known(movement) else [],
-                options[:MAX_OPTIONS])
+                options[:MAX_OPTIONS], show.strip() if isinstance(show, str) else "")
 
 
 class Conversation:
     """One conversation at a time, which the person running the app starts, pauses and ends.
 
-    States: off, listening, hearing (turning sound into words), thinking, speaking, paused.
+    States: off, listening, hearing (turning sound into words), thinking, speaking, dancing,
+    paused.
     """
 
     def __init__(self, director: Any, performer: Any, personalities: Personalities,
@@ -317,6 +331,8 @@ class Conversation:
         self._instructions = ""
         self._turns: list[dict[str, str]] = []
         self._options: list[str] = []
+        # The dances Reachy can be asked for in this conversation, by id.
+        self._shows: dict[str, str] = {}
         self._microphone = True
         self._chance, self._side = random.Random(), 1
         # `eyes` gives a JPEG of what Reachy sees. `seeing` is whether the model is shown it.
@@ -362,7 +378,11 @@ class Conversation:
             self._run += 1
             self._ears, self._personality, self._turns, self.problem = ears, personality, [], None
             self._options = []
-            self._instructions = FRAME % (self._catalog.menu(), personality.instructions)
+            shows = self._catalog.shows()
+            self._shows = {i: name for i, name, _ in shows}
+            listed = "\n".join(f"{i}: {name}, {round(seconds)} seconds"
+                               for i, name, seconds in shows) or "(none)"
+            self._instructions = FRAME % (self._catalog.menu(), listed, personality.instructions)
             self._state = "speaking"
             self._jobs.put(("open", self._run))
         self._changed()
@@ -532,19 +552,21 @@ class Conversation:
                        took=round(time.monotonic() - began, 2))
             self._reply(run)
 
-    def _reply(self, run: int) -> None:
+    def _reply(self, run: int, may_dance: bool = True) -> None:
         with self._lock:
             turns = list(self._turns)
         began = time.monotonic()
         picture = self._look()
-        say, gestures, options = self._services()[1].answer(self._instructions, turns, self._known,
-                                                            picture)
+        say, gestures, options, *more = self._services()[1].answer(
+            self._instructions, turns, self._known, picture)
+        show = more[0] if more and may_dance and more[0] in self._shows else ""
         # The picture itself is not kept, only that the model was shown one.
-        self._note("answered", text=say, gestures=gestures, options=options,
+        self._note("answered", text=say, gestures=gestures, options=options, show=show,
                    saw_picture=picture is not None, took=round(time.monotonic() - began, 2))
-        self._say(run, say, gestures, options)
+        self._say(run, say, gestures, options, show)
 
-    def _say(self, run: int, text: str, gestures: list[str] | None, options: list[str]) -> None:
+    def _say(self, run: int, text: str, gestures: list[str] | None, options: list[str],
+             show: str = "") -> None:
         with self._lock:
             if run != self._run:
                 return
@@ -554,11 +576,34 @@ class Conversation:
         self._director.say(text, gestures=gestures, source="conversation")
         while self._performer.busy() and run == self._run:
             time.sleep(0.05)
+        if show in self._shows:
+            self._dance(run, show)
+            return
         with self._lock:
             if run != self._run:
                 return
             self._state = "listening"
         self._changed()
+
+    def _dance(self, run: int, show: str) -> None:
+        """The dance Reachy was asked for, and a word from Reachy when it is over."""
+        with self._lock:
+            if run != self._run:
+                return
+            self._state, self._options = "dancing", []
+        self._changed()
+        self._director.dance(show, self._shows[show], self._catalog.sound(show))
+        # Ends by itself, or when somebody stops the dance. Stop pauses the conversation instead.
+        while self._performer.busy() and run == self._run:
+            time.sleep(0.05)
+        with self._lock:
+            if run != self._run:
+                return
+            self._turns = [*self._turns, {"role": "user", "content": DANCED}][-KEPT_TURNS:]
+            self._state = "thinking"
+        self._changed()
+        # Never straight into another dance.
+        self._reply(run, may_dance=False)
 
     def _fail(self, run: int, message: str) -> None:
         with self._lock:

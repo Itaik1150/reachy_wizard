@@ -60,6 +60,11 @@ class Catalog:
         kind, name = self._ids[gesture_id]
         return self._libraries[kind].get(name)
 
+    def shows(self) -> list[tuple[str, str, float]]:
+        """The dances that are a show of their own: id, name, and how many seconds each lasts."""
+        return [(i, _label(name), float(self.get(i).duration))
+                for i, (kind, name) in self._ids.items() if kind in ("own", "song")]
+
     def sound(self, gesture_id: str) -> Path | None:
         """The movement's own sound, which only some have."""
         move = self.get(gesture_id)
