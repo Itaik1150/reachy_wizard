@@ -86,6 +86,7 @@ or an email.**
 | Give one of your own dances its real name | Put a text file with the name on its first line beside the dance, for example `uga-uga.txt` beside `uga-uga.json`. |
 | Make Reachy louder or quieter | Drag **Volume** at the top. The app sets it again each time it starts. |
 | Change the text, movement, voice, order or section | Press **Edit** next to the sentence |
+| Have Reachy hide, for peekaboo | **Edit** the sentence and choose the movement **Hide until the next sentence**. Reachy says it with its head tucked down and antennas folded, and stays so until the next sentence, a dance or **Stop**. |
 | Add, rename or move a section | **Add section** or **Edit section** |
 
 On a computer: **Enter** says the sentence, **Shift+Enter** starts a new line, **Esc** stops, and

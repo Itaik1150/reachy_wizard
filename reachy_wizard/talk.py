@@ -529,6 +529,9 @@ class Conversation:
             self._let_go()
 
     def _lean_in(self) -> None:
+        if getattr(self._director, "hidden", False):
+            # In hiding until the next sentence, whoever speaks meanwhile.
+            return
         self._side = -self._side if self._chance.random() < 0.7 else self._side
         self._leaning = True
         self._performer.lean(listening_pose(self._chance, self._side, self._facing))
@@ -590,9 +593,9 @@ class Conversation:
                 # The person running the app spoke for Reachy: drop any answer on its way.
                 self._run += 1
                 self._state = "listening"
-        # The sentence's own movement starts from the lean, and ends at rest. A show
-        # chooses where Reachy waits between its own sentences.
-        if fields.get("source") != "show":
+        # The sentence's own movement starts from the lean, and ends at rest, unless the
+        # sentence leaves Reachy in hiding.
+        if not getattr(self._director, "hidden", False):
             self._let_go()
         self._changed()
 

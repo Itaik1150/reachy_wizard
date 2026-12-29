@@ -21,6 +21,10 @@ SONGS = "Anne-Charlotte/music"
 NOT_GESTURES = {"mini-deep-sleep", "sleep1", "switch-personality", "toc-toc-toc",
                 "waiting", "wake-mini-up", "write-tag"}
 LONG_SENTENCE = 120
+# No movement but a place to be: Reachy says the sentence from hiding, head tucked down, and
+# stays there until it is given something else to say or do. For peekaboo.
+HIDE = "pose:hide"
+POSES = [{"id": HIDE, "label": "Hide until the next sentence", "kind": "pose"}]
 
 
 class Catalog:

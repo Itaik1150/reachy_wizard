@@ -12,6 +12,8 @@ from concurrent.futures import TimeoutError as NotReady
 from pathlib import Path
 from typing import Any
 
+from .gestures import HIDE
+from .performer import DUCK, HIDING
 from .store import Sentence, Store, StoreError, VoiceChoice, clean_text
 from .voices import KEY_NAMES, ElevenLabsQuickVoice, Voice, VoiceError
 
@@ -41,6 +43,8 @@ class Director:
         self._listeners: list[Callable[[], None]] = []
         self._watchers: list[Callable[..., None]] = []
         self.notice: str | None = None
+        # Whether Reachy is in hiding, where a sentence can leave it until the next.
+        self.hidden = False
         # Whether answers in a conversation are spoken with the quicker voice, to wait less.
         self.quick = bool(store.settings().get("quick"))
 
@@ -123,6 +127,7 @@ class Director:
         with self._lock:
             if turn != self._turn:
                 return
+            self.come_out()
             self._performer.perform(name, music, [gesture_id], sentence_id=gesture_id, dance=True)
             self._tell("danced", dance=gesture_id, music=music is not None)
 
@@ -130,7 +135,15 @@ class Director:
         with self._lock:
             self._turn += 1
             self._performer.stop()
+            self.come_out()
         self._tell("stopped")
+
+    def come_out(self) -> None:
+        """Out of hiding, if Reachy is there."""
+        with self._lock:
+            if self.hidden:
+                self.hidden = False
+                self._performer.lean(None)
 
     def _take_turn(self) -> int:
         with self._lock:
@@ -143,7 +156,15 @@ class Director:
         with self._lock:
             if turn != self._turn:
                 return
-            self._performer.perform(text, clip, gestures, sentence_id=sentence_id)
+            if HIDE in gestures:
+                # Each time, because a conversation may have had Reachy look up meanwhile.
+                self.hidden = True
+                self._performer.lean(HIDING, DUCK)
+            else:
+                # Straight into the sentence's own movement, with no stop at rest.
+                self.come_out()
+            self._performer.perform(text, clip, [g for g in gestures if g != HIDE],
+                                    sentence_id=sentence_id)
             if clip is None:
                 self._tell("moved", gestures=gestures)
             else:

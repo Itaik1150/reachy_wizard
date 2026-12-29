@@ -11,7 +11,12 @@ from typing import Any
 
 import numpy as np
 from reachy_mini.io.protocol import SetSpeechOffsetsCmd
-from reachy_mini.reachy_mini import INIT_ANTENNAS_JOINT_POSITIONS, INIT_HEAD_POSE
+from reachy_mini.reachy_mini import (
+    INIT_ANTENNAS_JOINT_POSITIONS,
+    INIT_HEAD_POSE,
+    SLEEP_ANTENNAS_JOINT_POSITIONS,
+    SLEEP_HEAD_POSE,
+)
 from reachy_mini.utils.interpolation import linear_pose_interpolation
 from websockets.exceptions import ConnectionClosed
 
@@ -398,3 +403,9 @@ class _Song:
 
     def close(self) -> None:
         self._line.set_state(self._gst.State.NULL)
+
+
+# Hiding: most of the way down to where Reachy sleeps, head tucked and antennas folded.
+HIDING = _mix(REST, (SLEEP_HEAD_POSE, SLEEP_ANTENNAS_JOINT_POSITIONS, 0.0), 0.85)
+# How long going into hiding takes.
+DUCK = 0.7

@@ -17,7 +17,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from .director import Director
-from .gestures import Catalog
+from .gestures import Catalog, POSES
 from .loudness import LoudnessError
 from .store import Store, StoreError, VoiceChoice
 from .voices import Voice, VoiceError
@@ -155,10 +155,10 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
         stage.on_change(hub.changed)
     if conversation:
         conversation.on_change(hub.changed)
-    gesture_names = catalog.names()
+    gesture_names = catalog.names() + POSES
     # A dance with music is a show of its own, and no movement for a sentence.
-    known_gestures = {g["id"] for g in gesture_names if g["kind"] in ("emotion", "dance")}
-    dances = {g["id"]: g["label"] for g in gesture_names if g["kind"] != "emotion"}
+    known_gestures = {g["id"] for g in gesture_names if g["kind"] in ("emotion", "dance", "pose")}
+    dances = {g["id"]: g["label"] for g in gesture_names if g["kind"] in ("dance", "song", "own")}
 
     class Route(APIRoute):
         # Done here rather than in middleware because these routes are added

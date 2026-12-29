@@ -351,3 +351,14 @@ def test_a_dance_is_played_on_its_own_with_its_music(rig, tmp_path):
     assert c.post("/api/preview",
                   json={"gestures": ["song:feel-the-magic-in-the-air"]}).status_code == 400
     assert c.post("/api/stop").status_code == 200 and rig.performer.stops == 1
+
+
+def test_hiding_is_offered_as_a_movement_for_a_sentence_and_is_no_dance(rig):
+    c = rig.client()
+    assert {"id": "pose:hide", "label": "Hide until the next sentence", "kind": "pose"} in c.get("/api/gestures").json()
+    rig.performer.lean = lambda pose=None, seconds=0.9: None
+    made = c.post("/api/sentences", json={"section_id": rig.section, "text": "איפה ריצ'י?"}).json()
+    changed = c.patch(f"/api/sentences/{made['id']}", json={"gestures": ["pose:hide"]})
+    assert changed.status_code == 200 and changed.json()["gestures"] == ["pose:hide"]
+    assert c.post(f"/api/play/{made['id']}").status_code == 200 and rig.d.hidden
+    assert c.post("/api/dance", json={"id": "pose:hide"}).status_code == 400

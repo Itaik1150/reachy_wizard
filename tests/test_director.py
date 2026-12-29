@@ -307,3 +307,29 @@ def test_answers_in_a_conversation_can_use_the_quicker_voice(tmp_path):
     r.d.say("ג'מיני", gestures=[], source="conversation")
     assert r.voice.said[-1] == ("ג'מיני", "Kore")
     r.d.close()
+
+
+def test_a_sentence_can_leave_reachy_in_hiding_until_the_next(rig):
+    from reachy_wizard.gestures import HIDE
+    from reachy_wizard.performer import HIDING
+    leans = []
+    rig.performer.lean = lambda pose=None, seconds=0.9: leans.append(pose)
+    hiding = rig.d.save(rig.section, "איפה ריצ'י?")
+    rig.d.edit(hiding.id, gestures=[HIDE])
+    rig.d.play(hiding.id)
+    # Said from hiding, with no movement of its own.
+    assert leans == [HIDING] and rig.d.hidden
+    assert rig.performer.played[-1][2] == []
+    rig.d.play(hiding.id)
+    assert leans == [HIDING, HIDING]
+    rig.d.say("קוקו!", gestures=["emotion:a"])
+    assert leans == [HIDING, HIDING, None] and not rig.d.hidden
+    assert rig.performer.played[-1][2] == ["emotion:a"]
+    rig.d.say("עוד פעם?", gestures=[])
+    assert len(leans) == 3
+    # Stop and a dance also bring it out.
+    rig.d.play(hiding.id)
+    rig.d.stop()
+    rig.d.play(hiding.id)
+    rig.d.dance("dance:nod", "Nod")
+    assert leans[3:] == [HIDING, None, HIDING, None]

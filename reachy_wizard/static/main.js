@@ -200,7 +200,7 @@ function renderDances() {
       }));
       $(`${where}-part`).hidden = !mine.length;
     }
-    $("dances").hidden = !gestures.some((g) => g.kind !== "emotion");
+    $("dances").hidden = !gestures.some((g) => groups.some(([kind]) => kind === g.kind));
   }
   const playing = state.now?.id;
   let dancing = false;
@@ -646,7 +646,7 @@ async function openEditDialog(id) {
   const top = [[AUTO, `Automatic${!sentence.gesture_locked && chosen ? `: ${chosen}` : ""}`], [SWAY, "Head sway only"]];
   if (gestureChoice(sentence) === BOTH) top.push([BOTH, chosen]);
   fill(select, top, gestureChoice(sentence));
-  for (const [kind, label] of [["emotion", "Emotions"], ["dance", "Dances"]]) {
+  for (const [kind, label] of [["pose", "Poses"], ["emotion", "Emotions"], ["dance", "Dances"]]) {
     const group = make("optgroup");
     group.label = label;
     group.append(...gestures.filter((g) => g.kind === kind).map((g) => new Option(g.label, g.id)));

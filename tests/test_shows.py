@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 
 from reachy_wizard import web
 from reachy_wizard.gestures import Catalog
-from reachy_wizard.shows import HIDING, Shows, Stage
+from reachy_wizard.performer import HIDING
+from reachy_wizard.shows import Shows, Stage
 from reachy_wizard.store import StoreError
 from tests.test_director import OFFLINE, Rig, until
 from tests.test_gestures import FakeLibrary
