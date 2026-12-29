@@ -15,6 +15,7 @@ from .performer import REST, Performer, RobotSound
 from .personalities import Personalities
 from .services import Services
 from .store import Store
+from .shows import Shows, Stage
 from .talk import Conversation, Ears
 from .web import add_routes
 
@@ -55,14 +56,16 @@ class ReachyWizard(ReachyMiniApp):
             # Older Reachy software has no camera pictures to give.
             eyes=getattr(reachy_mini.media, "get_frame_jpeg", None),
             seeing=bool(store.settings().get("camera")))
+        shows, stage = Shows(home, catalog), Stage(director, performer, catalog, journal.note)
         add_routes(self.settings_app, director, store, catalog, performer, services,
-                   journal, personalities, conversation, speaker)
+                   journal, personalities, conversation, speaker, shows, stage)
         log.info("Ready. Sentences, keys and session records are in %s", home)
         try:
             # With no time limit, Windows would not let Ctrl+C through.
             while not stop_event.wait(0.5):
                 pass
         finally:
+            stage.close()
             conversation.close()
             director.close()
             journal.close()

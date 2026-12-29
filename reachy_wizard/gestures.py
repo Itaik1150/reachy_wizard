@@ -65,8 +65,8 @@ class Catalog:
         kind, name = self._ids[gesture_id]
         return self._libraries[kind].get(name)
 
-    def shows(self) -> list[tuple[str, str, float]]:
-        """The dances that are a show of their own: id, name, and how many seconds each lasts."""
+    def whole_dances(self) -> list[tuple[str, str, float]]:
+        """The dances with music and our own: id, name, and how many seconds each lasts."""
         return [(i, self._name(i), float(self.get(i).duration))
                 for i, (kind, _) in self._ids.items() if kind in ("own", "song")]
 

@@ -142,6 +142,7 @@ addEventListener("blur", released);
 function render() {
   showNews();
   renderVolume();
+  renderShows();
   renderDances();
   renderTalk();
   redrawAfterPress = pressing;
@@ -213,6 +214,33 @@ function renderDances() {
 }
 
 $("dance-stop").addEventListener("click", () => attempt(() => call("POST", "/api/dance/stop")));
+
+// Shows
+
+let shownShows = "";
+
+function renderShows() {
+  const { shows = [], show } = state;
+  $("shows").hidden = !shows.length;
+  const drawn = JSON.stringify(shows);
+  if (drawn !== shownShows) {
+    shownShows = drawn;
+    $("show-list").replaceChildren(...shows.map((s) => {
+      const one = button(s.name, "", () => attempt(() => call("POST", `/api/shows/${s.id}/start`)));
+      one.dir = "auto";
+      one.dataset.show = s.id;
+      one.dataset.name = s.name;
+      return one;
+    }));
+  }
+  for (const one of $("show-list").children) {
+    const on = show?.id === one.dataset.show;
+    one.classList.toggle("playing", on);
+    one.setAttribute("aria-pressed", on);
+    one.textContent = on && show.step ? `${one.dataset.name} · ${show.step} of ${show.of}` : one.dataset.name;
+  }
+  $("show-stop").hidden = !show;
+}
 
 // Volume
 

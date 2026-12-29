@@ -112,6 +112,11 @@ header button:not([hidden]) ~ button { margin-inline-start: 0; }
 .dances summary { font-weight: 600; cursor: pointer; min-height: 2rem; }
 .dances h2 { font-size: 1rem; color: var(--soft); margin: .75rem 0 .5rem; }
 .dance-stop { width: 100%; margin-top: 1rem; }
+.shows { margin-top: 1rem; padding: .75rem; background: var(--card); border: 1px solid var(--line); border-radius: .625rem; }
+.shows h2 { font-size: 1rem; margin: 0 0 .5rem; }
+.shows .options button { font-weight: 600; }
+.shows .options .playing { background: var(--accent); color: var(--on-accent); }
+.shows .stop { width: 100%; margin-top: .75rem; }
 .dances .options .playing { background: var(--accent); color: var(--on-accent); }
 .options button { border-color: var(--accent); color: var(--accent); }
 .options .quiet { border-color: var(--line); color: var(--soft); }
@@ -154,7 +159,7 @@ header button:not([hidden]) ~ button { margin-inline-start: 0; }
 #progress { height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
 #progress.go { animation: fill linear forwards; }
 @keyframes fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.stop { background: #b3261e; border-color: #b3261e; color: #fff; font-weight: 600; min-height: 3.5rem; padding-inline: 1.75rem; }
+.stop, .dance-stop { background: #b3261e; border-color: #b3261e; color: #fff; font-weight: 600; min-height: 3.5rem; padding-inline: 1.75rem; }
 
 dialog {
   width: min(30rem, calc(100vw - 2rem));

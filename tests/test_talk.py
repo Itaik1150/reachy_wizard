@@ -564,7 +564,7 @@ class Shows:
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
-    def shows(self):
+    def whole_dances(self):
         return [("own:uga-uga", "Uga uga", 37.1), ("song:las-ketchup", "Las ketchup", 15.0)]
 
     def sound(self, gesture_id):
@@ -630,12 +630,18 @@ def test_a_dance_that_is_not_on_the_list_is_not_started(dancing):
 
 
 def test_stop_during_a_dance_pauses_the_conversation(dancing):
+    perform = dancing.performer.perform
+
+    def performing(text, wav, gestures, sentence_id=None, dance=False):
+        perform(text, wav, gestures, sentence_id, dance)
+        dancing.busy = dance  # a dance lasts until the test ends it
+
+    dancing.performer.perform = performing
     dancing.talk.start(dancing.friend.id)
     until(lambda: dancing.state() == "listening")
     dancing.mind.reply = ("יאללה!", [], [], "own:uga-uga")
     dancing.talk.tell("עוגה עוגה")
-    until(lambda: dancing.performer.played[-1][3] == "own:uga-uga")
-    dancing.busy = True
+    until(lambda: dancing.state() == "dancing")
     asked = len(dancing.mind.asked)
     dancing.talk.pause()
     dancing.busy = False

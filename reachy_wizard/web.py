@@ -105,6 +105,15 @@ class DanceIn(BaseModel):
     id: str
 
 
+class ShowIn(BaseModel):
+    name: str
+    steps: list[dict[str, Any]]
+
+
+class ShowsIn(BaseModel):
+    shows: list[ShowIn] = Field(max_length=20)
+
+
 class VolumeIn(BaseModel):
     volume: int = Field(ge=0, le=100)
 
@@ -138,10 +147,12 @@ def _problem(status: int, message: str, code: str) -> JSONResponse:
 def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
                performer: Any, services: Callable[[], dict[str, Voice]],
                journal: Any = None, personalities: Any = None, conversation: Any = None,
-               speaker: Any = None) -> None:
+               speaker: Any = None, shows: Any = None, stage: Any = None) -> None:
     hub = Hub()
     performer.on_change(hub.changed)
     director.on_change(hub.changed)
+    if stage:
+        stage.on_change(hub.changed)
     if conversation:
         conversation.on_change(hub.changed)
     gesture_names = catalog.names()
@@ -190,7 +201,12 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             "services": [{"id": s.id, "label": s.label} for s in ready.values()],
             "keys_problem": keys_problem,
             "now": performer.now(),
-            "problem": performer.error or director.notice or (journal and journal.problem),
+            "problem": (performer.error or director.notice or (stage and stage.problem)
+                        or (journal and journal.problem)),
+            # Without the steps, which only matter to whoever writes a show.
+            "shows": [{"id": s.id, "name": s.name, "steps": len(s.steps)}
+                      for s in (shows.all() if shows else [])],
+            "show": stage.status() if stage else None,
             "session": journal.session() if journal else None,
             # Without the instructions, which are long and only needed to edit one.
             "personalities": [{"id": p.id, "name": p.name}
@@ -234,6 +250,8 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
         # Stop must leave Reachy silent, so a conversation waits to be resumed.
         if conversation:
             conversation.pause()
+        if stage:
+            stage.stop()
         director.stop()
         return {"ok": True}
 
@@ -259,6 +277,25 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
         # Only the dance: a conversation it was part of goes on.
         director.stop()
         return {"ok": True}
+
+    if shows and stage:
+        @api.get("/api/shows")
+        def get_shows() -> list[dict[str, Any]]:
+            return [asdict(s) for s in shows.all()]
+
+        @api.put("/api/shows")
+        def put_shows(body: ShowsIn) -> list[dict[str, Any]]:
+            stage.stop()
+            return [asdict(s) for s in shows.replace([s.model_dump() for s in body.shows])]
+
+        @api.post("/api/shows/{show_id}/start")
+        def start_show(show_id: str) -> dict[str, bool]:
+            show = shows.get(show_id)
+            # A show is Reachy's alone: a conversation waits to be resumed.
+            if conversation:
+                conversation.pause()
+            stage.start(show)
+            return {"ok": True}
 
     @api.post("/api/sections")
     def add_section(body: SectionIn) -> dict[str, Any]:

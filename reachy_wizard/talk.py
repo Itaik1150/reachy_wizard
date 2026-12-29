@@ -382,7 +382,7 @@ class Conversation:
             self._run += 1
             self._ears, self._personality, self._turns, self.problem = ears, personality, [], None
             self._options = []
-            shows = self._catalog.shows()
+            shows = self._catalog.whole_dances()
             self._shows = {i: name for i, name, _ in shows}
             listed = "\n".join(f"{i}: {name}, {round(seconds)} seconds"
                                for i, name, seconds in shows) or "(none)"
