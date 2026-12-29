@@ -82,7 +82,7 @@ or an email.**
 | Replay a sentence | Press it |
 | Stop at once | Press **Stop**, which works from any phone or computer |
 | Play a dance | Open **Dances** and press one. **With music** are dances made to well-known songs, from 9 seconds to over 3 minutes; **Without music** are Reachy's own. **Our own** are dances recorded on this robot with Reachy's Marionette app; they show after this app is started again. **Stop the dance** or **Stop** ends it in the middle. |
-| Play a whole show at one press | Press it under **Shows**. A show is sentences, dances and pauses in order, written to `shows.json` through `PUT /api/shows`: each step is `{"say": words, "gestures": [ids]}`, `{"dance": id}` or `{"pause": seconds}`. **Stop** ends it, and so does pressing any sentence. **Stop the dance** only skips the dance. |
+| Play a whole show at one press | Press it under **Shows**. A show is sentences, dances and pauses in order, written to `shows.json` through `PUT /api/shows`: each step is `{"say": words, "gestures": [ids]}`, `{"dance": id}` or `{"pause": seconds}`. A sentence with `"hide": true` is said from hiding, head tucked down, and Reachy stays hidden until the next sentence or dance. **Stop** ends it, and so does pressing any sentence. **Stop the dance** only skips the dance. |
 | Give one of your own dances its real name | Put a text file with the name on its first line beside the dance, for example `uga-uga.txt` beside `uga-uga.json`. |
 | Make Reachy louder or quieter | Drag **Volume** at the top. The app sets it again each time it starts. |
 | Change the text, movement, voice, order or section | Press **Edit** next to the sentence |
