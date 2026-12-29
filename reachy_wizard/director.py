@@ -98,6 +98,15 @@ class Director:
     def preview(self, gestures: list[str]) -> None:
         self._perform(self._take_turn(), "Movement preview", None, gestures)
 
+    def dance(self, gesture_id: str, name: str, music: Path | None = None) -> None:
+        """A dance on its own, with its music if it has any."""
+        turn = self._take_turn()
+        with self._lock:
+            if turn != self._turn:
+                return
+            self._performer.perform(name, music, [gesture_id], sentence_id=gesture_id, dance=True)
+            self._tell("danced", dance=gesture_id, music=music is not None)
+
     def stop(self) -> None:
         with self._lock:
             self._turn += 1

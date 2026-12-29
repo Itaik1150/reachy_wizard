@@ -42,6 +42,8 @@ class RobotSound:
     def __init__(self, robot: Any):
         self._robot, self._media = robot, robot.media
         self._lock = threading.Lock()
+        # Counts what was started and stopped, so that music still being read knows it is over.
+        self._turn = 0
         if self._media.audio is not None:
             # In this order: the SDK starts the sway together with the speaker.
             robot.enable_wobbling()
@@ -55,16 +57,45 @@ class RobotSound:
         except GONE:
             pass
 
-    def play(self, path: Path) -> None:
+    def play(self, path: Path) -> float:
+        """Starts the sound and returns how many seconds it lasts."""
         if self._media.audio is None:
             raise SoundError("Can't play through Reachy's speaker. Is another app using it?")
-        samples = _samples(path, self._media.get_output_audio_samplerate())
+        rate = self._media.get_output_audio_samplerate()
+        if path.suffix.lower() != ".wav":
+            return self._play_music(path, rate)
+        samples = _samples(path, rate)
         with self._lock:
+            self._turn += 1
             self._media.push_audio_sample(samples)
+        return len(samples) / rate
+
+    def _play_music(self, path: Path, rate: int) -> float:
+        # Music lasts minutes and takes seconds to read, so it starts while it is being read.
+        song = _Song(path, rate)
+        with self._lock:
+            self._turn += 1
+            mine = self._turn
+        threading.Thread(target=self._feed, args=(song, mine, rate), name="music",
+                         daemon=True).start()
+        return song.seconds
+
+    def _feed(self, song: "_Song", mine: int, rate: int) -> None:
+        try:
+            for part in song.parts(rate // 2):
+                with self._lock:
+                    if self._turn != mine:
+                        return
+                    self._media.push_audio_sample(part)
+        except Exception:
+            log.exception("The music stopped early")
+        finally:
+            song.close()
 
     def stop(self) -> None:
-        if self._media.audio is not None:
-            with self._lock:
+        with self._lock:
+            self._turn += 1
+            if self._media.audio is not None:
                 self._media.audio.clear_player()
 
     def close(self) -> None:
@@ -83,6 +114,8 @@ class _Job:
     wav: Path | None
     gestures: list[str]
     sentence_id: str | None
+    # A dance on its own: at its own pace, with its own sound for as long as that lasts.
+    dance: bool = False
     cancelled: threading.Event = field(default_factory=threading.Event)
 
 
@@ -109,12 +142,16 @@ class Performer:
         self._thread.start()
 
     def perform(self, text: str, wav: Path | None, gestures: list[str],
-                sentence_id: str | None = None) -> None:
-        """Start this now, replacing whatever is playing. Returns straight away."""
+                sentence_id: str | None = None, dance: bool = False) -> None:
+        """Start this now, replacing whatever is playing. Returns straight away.
+
+        A sentence sets the pace of its movement. With `dance`, the movement keeps its own
+        pace and `wav` is its music, in any format the speaker's software reads.
+        """
         with self._changed:
             if self._current:
                 self._current.cancelled.set()
-            self._next = _Job(text, wav, gestures, sentence_id)
+            self._next = _Job(text, wav, gestures, sentence_id, dance)
             self._changed.notify_all()
 
     def lean(self, pose: tuple[Any, Any, float] | None = None, seconds: float = 0.9) -> None:
@@ -195,17 +232,23 @@ class Performer:
 
     def _play(self, job: _Job) -> None:
         self.error = None
-        length = _seconds(job.wav) if job.wav else None
+        if job.dance:
+            length = None
+            shown = sum(m.duration for m in map(self._catalog.get, job.gestures) if m) or None
+        else:
+            shown = length = _seconds(job.wav) if job.wav else None
         self._runs += 1
-        self._announce({"text": job.text, "id": job.sentence_id, "seconds": length,
+        self._announce({"text": job.text, "id": job.sentence_id, "seconds": shown,
                         "run": self._runs})
         finished = False
         try:
-            if job.wav:
-                self._sound.play(job.wav)
+            music = self._sound.play(job.wav) if job.wav else None
             started = time.monotonic()
             self._gesture(job, started, length)
-            if length is not None and not job.cancelled.is_set():
+            if job.dance:
+                # Music that outlasts its dance is heard to the end.
+                job.cancelled.wait(max(0.0, started + (music or 0.0) - time.monotonic()))
+            elif length is not None and not job.cancelled.is_set():
                 self._go_to_rest(job.cancelled)
                 job.cancelled.wait(max(0.0, started + length - time.monotonic()))
             finished = not job.cancelled.is_set()
@@ -295,3 +338,57 @@ def _samples(path: Path, rate: int) -> Any:
         return sound.astype(np.float32)
     # Dropping the frequencies the new rate can't hold keeps them from folding back as noise.
     return (np.fft.irfft(np.fft.rfft(sound), count) * (count / len(sound))).astype(np.float32)
+
+
+
+class _Song:
+    """A sound file of any usual kind, read bit by bit as mono samples at the speaker's rate.
+
+    It is read through GStreamer, which the SDK brings and plays its own sounds with.
+    """
+
+    UNREADABLE = "Reachy can't read this dance's music."
+
+    def __init__(self, path: Path, rate: int):
+        try:
+            import gi
+
+            gi.require_version("Gst", "1.0")
+            from gi.repository import Gst
+
+            Gst.init(None)
+            self._gst = Gst
+            self._line = Gst.parse_launch(
+                "filesrc name=file ! decodebin ! audioconvert ! audioresample ! "
+                f"audio/x-raw,format=F32LE,channels=1,rate={rate} ! appsink name=out sync=false")
+        except Exception as e:
+            log.warning("Music can't be read here: %s", e)
+            raise SoundError(self.UNREADABLE) from e
+        self._line.get_by_name("file").set_property("location", str(path))
+        self._out = self._line.get_by_name("out")
+        self._line.set_state(Gst.State.PAUSED)
+        # Paused is reached once the first sound has been read, so a broken file shows here.
+        if self._line.get_state(5 * Gst.SECOND)[0] != Gst.StateChangeReturn.SUCCESS:
+            self.close()
+            raise SoundError(self.UNREADABLE)
+        known, length = self._line.query_duration(Gst.Format.TIME)
+        self.seconds = length / Gst.SECOND if known and length > 0 else 0.0
+
+    def parts(self, at_least: int) -> Any:
+        """The samples in order, in pieces of at least this many."""
+        self._line.set_state(self._gst.State.PLAYING)
+        held: list[Any] = []
+        count = 0
+        # Nothing for five seconds means the end.
+        while (sample := self._out.emit("try-pull-sample", 5 * self._gst.SECOND)) is not None:
+            buffer = sample.get_buffer()
+            held.append(np.frombuffer(buffer.extract_dup(0, buffer.get_size()), np.float32))
+            count += len(held[-1])
+            if count >= at_least:
+                yield np.concatenate(held)
+                held, count = [], 0
+        if held:
+            yield np.concatenate(held)
+
+    def close(self) -> None:
+        self._line.set_state(self._gst.State.NULL)

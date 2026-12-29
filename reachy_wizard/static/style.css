@@ -108,6 +108,11 @@ header button:not([hidden]) ~ button { margin-inline-start: 0; }
 .turns .person { justify-self: end; }
 .turns .who { display: block; font-size: .75rem; color: var(--soft); }
 .options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.dances { margin-top: 1rem; padding: .75rem; background: var(--card); border: 1px solid var(--line); border-radius: .625rem; }
+.dances summary { font-weight: 600; cursor: pointer; min-height: 2rem; }
+.dances h2 { font-size: 1rem; color: var(--soft); margin: .75rem 0 .5rem; }
+.dances .stop { width: 100%; margin-top: .75rem; }
+.dances .options .playing { background: var(--accent); color: var(--on-accent); }
 .options button { border-color: var(--accent); color: var(--accent); }
 .options .quiet { border-color: var(--line); color: var(--soft); }
 .tell { display: flex; gap: .5rem; }

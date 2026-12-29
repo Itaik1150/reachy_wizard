@@ -44,10 +44,11 @@ class FakePerformer:
     def __init__(self):
         self.played, self.stops = [], 0
 
-    def perform(self, text, wav, gestures, sentence_id=None):
+    def perform(self, text, wav, gestures, sentence_id=None, dance=False):
         if wav is not None:
             assert wav.exists()
         self.played.append((text, wav, gestures, sentence_id))
+        self.danced = dance
 
     def stop(self):
         self.stops += 1

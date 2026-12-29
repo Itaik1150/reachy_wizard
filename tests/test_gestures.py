@@ -116,3 +116,28 @@ def test_a_key_added_later_is_used(catalog):
 def test_an_empty_catalog_still_works():
     empty = Catalog.empty()
     assert empty.names() == [] and empty.get("emotion:cheerful1") is None
+
+
+class FakeSong(FakeMove):
+    def __init__(self, description, sound_path):
+        super().__init__(description)
+        self.sound_path = sound_path
+
+
+class FakeSongs(FakeLibrary):
+    def get(self, name):
+        return FakeSong("", self.moves[name])
+
+
+def test_dances_with_music_are_listed_apart_and_never_offered_for_a_sentence(tmp_path):
+    with_songs = Catalog(FakeLibrary({"cheerful1": "Happy."}), FakeLibrary({"simple_nod": "A nod."}),
+                         FakeSongs({"feel-the-magic-in-the-air": tmp_path / "magic.ogg"}))
+    assert {"id": "song:feel-the-magic-in-the-air", "label": "Feel the magic in the air",
+            "kind": "song"} in with_songs.names()
+    assert with_songs.sound("song:feel-the-magic-in-the-air") == tmp_path / "magic.ogg"
+    assert with_songs.sound("dance:simple_nod") is None and with_songs.sound("song:none") is None
+    assert "song:" not in with_songs.menu() and "dance:simple_nod" in with_songs.menu()
+
+
+def test_without_the_dances_with_music_the_rest_is_there(catalog):
+    assert {g["kind"] for g in catalog.names()} == {"emotion", "dance"}

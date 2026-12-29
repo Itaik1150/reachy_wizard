@@ -31,14 +31,15 @@ class FakeRobot:
 
 
 class FakeSound:
-    def __init__(self, play_takes=0.0, error=None):
-        self.log, self.play_takes, self.error = [], play_takes, error
+    def __init__(self, play_takes=0.0, error=None, lasts=None):
+        self.log, self.play_takes, self.error, self.lasts = [], play_takes, error, lasts
 
     def play(self, path):
         time.sleep(self.play_takes)
         if self.error:
             raise self.error
         self.log.append(("play", path.name, time.monotonic()))
+        return self.lasts
 
     def stop(self):
         self.log.append(("stop", None, time.monotonic()))
@@ -412,3 +413,133 @@ def test_leaning_is_a_quiet_place_to_wait_not_a_sentence(robot, tmp_path):
         assert time.monotonic() < deadline, "never sat back"
         time.sleep(0.01)
     p.close()
+
+
+def test_a_dance_keeps_its_own_pace_whatever_its_music_lasts(tmp_path, robot):
+    sound = FakeSound(lasts=0.2)
+    p = make(robot, sound)
+    t0 = time.monotonic()
+    p.perform("Dance", write_wav(tmp_path / "song.wav", 0.2), ["long"], "song:x", dance=True)
+    time.sleep(0.05)
+    assert p.now()["id"] == "song:x" and p.now()["seconds"] == 1.2
+    wait_idle(p)
+    assert time.monotonic() - t0 >= 1.2
+    furthest = max(a[1] for _, _, a, _ in robot.targets) - 1
+    assert 1.1 < furthest < 1.2
+    assert sound.events() == [("play", "song.wav")] and robot.at_rest()
+
+
+def test_music_longer_than_its_dance_is_heard_to_the_end(tmp_path, robot):
+    sound = FakeSound(lasts=0.6)
+    p = make(robot, sound)
+    t0 = time.monotonic()
+    p.perform("Dance", write_wav(tmp_path / "song.wav", 0.2), ["short"], dance=True)
+    wait_idle(p)
+    assert time.monotonic() - t0 >= 0.6
+    assert sound.events() == [("play", "song.wav")]
+
+
+def test_a_dance_without_music_plays_in_silence(robot):
+    sound = FakeSound()
+    p = make(robot, sound)
+    p.perform("Dance", None, ["other"], dance=True)
+    wait_idle(p)
+    assert sound.events() == [] and robot.at_rest()
+
+
+def test_stop_ends_a_dance_and_its_music_in_the_middle(tmp_path, robot):
+    sound = FakeSound(lasts=1.2)
+    p = make(robot, sound)
+    t0 = time.monotonic()
+    p.perform("Dance", write_wav(tmp_path / "song.wav", 0.2), ["long"], dance=True)
+    time.sleep(0.3)
+    p.stop()
+    wait_idle(p)
+    assert time.monotonic() - t0 < 0.9
+    assert sound.events()[-1] == ("stop", None) and robot.at_rest()
+
+
+def write_song(path, seconds=0.5):
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst
+
+    Gst.init(None)
+    try:
+        line = Gst.parse_launch(f"audiotestsrc num-buffers={round(seconds * 100)} "
+                                "samplesperbuffer=441 ! audio/x-raw,rate=44100,channels=2 ! "
+                                "audioconvert ! vorbisenc ! oggmux ! filesink name=out")
+    except Exception:
+        pytest.skip("This GStreamer can't write a test song")
+    line.get_by_name("out").set_property("location", str(path))
+    line.set_state(Gst.State.PLAYING)
+    line.get_bus().timed_pop_filtered(10 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+    line.set_state(Gst.State.NULL)
+    return path
+
+
+class FakeSpeaker:
+    """Stands in for the SDK's media: it keeps what was pushed to the speaker."""
+
+    def __init__(self):
+        self.audio, self.pushed, self.cleared = self, [], 0
+
+    def get_output_audio_samplerate(self):
+        return 16000
+
+    def push_audio_sample(self, samples):
+        self.pushed.append(samples)
+
+    def clear_player(self):
+        self.cleared += 1
+
+    def heard(self):
+        return sum(len(p) for p in self.pushed) / 16000
+
+
+def robot_sound():
+    sound = RobotSound.__new__(RobotSound)
+    sound._media, sound._lock, sound._turn = FakeSpeaker(), threading.Lock(), 0
+    return sound
+
+
+def test_music_that_is_no_wav_file_is_read_bit_by_bit(tmp_path):
+    from reachy_wizard.performer import _Song
+
+    song = _Song(write_song(tmp_path / "song.ogg"), 16000)
+    assert abs(song.seconds - 0.5) < 0.05
+    parts = list(song.parts(1600))
+    song.close()
+    assert len(parts) > 1 and all(p.dtype == np.float32 and p.ndim == 1 for p in parts)
+    assert all(len(p) >= 1600 for p in parts[:-1])
+    assert abs(sum(len(p) for p in parts) / 16000 - 0.5) < 0.05
+
+
+def test_music_reaches_the_speaker_whole_and_its_length_is_told(tmp_path):
+    sound = robot_sound()
+    assert abs(sound.play(write_song(tmp_path / "song.ogg", 1.0)) - 1.0) < 0.05
+    end = time.monotonic() + 5
+    while abs(sound._media.heard() - 1.0) > 0.05:
+        assert time.monotonic() < end, "the music never arrived"
+        time.sleep(0.01)
+
+
+def test_stopped_music_is_not_fed_any_further(tmp_path):
+    sound = robot_sound()
+    song = write_song(tmp_path / "song.ogg", 3.0)
+    slow = threading.Event()
+    push = sound._media.push_audio_sample
+    sound._media.push_audio_sample = lambda samples: (push(samples), slow.wait(0.2))
+    sound.play(song)
+    time.sleep(0.1)
+    sound.stop()
+    time.sleep(0.6)
+    assert sound._media.cleared == 1 and sound._media.heard() < 1.5
+
+
+def test_a_file_that_is_no_sound_is_reported(tmp_path):
+    pytest.importorskip("gi")
+    broken = tmp_path / "song.ogg"
+    broken.write_bytes(b"not a song")
+    with pytest.raises(SoundError):
+        robot_sound().play(broken)

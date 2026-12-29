@@ -101,6 +101,10 @@ class MicrophoneIn(BaseModel):
     on: bool
 
 
+class DanceIn(BaseModel):
+    id: str
+
+
 class VolumeIn(BaseModel):
     volume: int = Field(ge=0, le=100)
 
@@ -141,7 +145,9 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
     if conversation:
         conversation.on_change(hub.changed)
     gesture_names = catalog.names()
-    known_gestures = {g["id"] for g in gesture_names}
+    # A dance with music is a show of its own, and no movement for a sentence.
+    known_gestures = {g["id"] for g in gesture_names if g["kind"] != "song"}
+    dances = {g["id"]: g["label"] for g in gesture_names if g["kind"] in ("dance", "song")}
 
     class Route(APIRoute):
         # Done here rather than in middleware because these routes are added
@@ -238,6 +244,13 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
     @api.post("/api/preview")
     def preview(body: GesturesIn) -> dict[str, bool]:
         director.preview(check_gestures(body.gestures))
+        return {"ok": True}
+
+    @api.post("/api/dance")
+    def dance(body: DanceIn) -> dict[str, bool]:
+        if body.id not in dances:
+            raise StoreError("Reachy doesn't know that dance.")
+        director.dance(body.id, dances[body.id], catalog.sound(body.id))
         return {"ok": True}
 
     @api.post("/api/sections")

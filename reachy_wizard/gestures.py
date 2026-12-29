@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,6 +13,8 @@ log = logging.getLogger("reachy_wizard.gestures")
 
 EMOTIONS = "pollen-robotics/reachy-mini-emotions-library"
 DANCES = "pollen-robotics/reachy-mini-dances-library"
+# A set somebody outside Pollen shares: dances made to well-known songs, each with its music. Reachy's own desktop app lists them among its dances too.
+SONGS = "Anne-Charlotte/music"
 # System cues in the emotions library that make no sense while speaking.
 NOT_GESTURES = {"mini-deep-sleep", "sleep1", "switch-personality", "toc-toc-toc",
                 "waiting", "wake-mini-up", "write-tag"}
@@ -19,8 +22,8 @@ LONG_SENTENCE = 120
 
 
 class Catalog:
-    def __init__(self, emotions: Any, dances: Any):
-        self._libraries = {"emotion": emotions, "dance": dances}
+    def __init__(self, emotions: Any, dances: Any, songs: Any = None):
+        self._libraries = {"emotion": emotions, "dance": dances, "song": songs or _NoMoves()}
         self._ids = {
             f"{kind}:{name}": (kind, name)
             for kind, library in self._libraries.items()
@@ -32,7 +35,13 @@ class Catalog:
     def load(cls) -> "Catalog":
         from reachy_mini.motion.recorded_move import RecordedMoves
 
-        return cls(RecordedMoves(EMOTIONS), RecordedMoves(DANCES))
+        try:
+            songs: Any = RecordedMoves(SONGS)
+        except Exception:
+            # They are an extra from somebody else's page, which may be gone or out of reach.
+            log.warning("The dances with music could not be loaded. The rest works.")
+            songs = _NoMoves()
+        return cls(RecordedMoves(EMOTIONS), RecordedMoves(DANCES), songs)
 
     @classmethod
     def empty(cls) -> "Catalog":
@@ -48,9 +57,16 @@ class Catalog:
         kind, name = self._ids[gesture_id]
         return self._libraries[kind].get(name)
 
+    def sound(self, gesture_id: str) -> Path | None:
+        """The movement's own sound, which only some have."""
+        move = self.get(gesture_id)
+        return getattr(move, "sound_path", None) if move else None
+
     def menu(self) -> str:
         """The choices as shown to the model: id and the start of its description."""
-        return "\n".join(f"{i}: {(self.get(i).description or '')[:90]}" for i in self._ids)
+        # Without the dances with music, which are shows of their own and not body language.
+        return "\n".join(f"{i}: {(self.get(i).description or '')[:90]}"
+                         for i, (kind, _) in self._ids.items() if kind != "song")
 
 
 class _NoMoves:

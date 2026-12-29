@@ -142,6 +142,7 @@ addEventListener("blur", released);
 function render() {
   showNews();
   renderVolume();
+  renderDances();
   renderTalk();
   redrawAfterPress = pressing;
   if (pressing) return;
@@ -180,6 +181,38 @@ function render() {
   fill($("save-to"), sections.map((s) => [s.id, s.name]), openSection);
   $("save").disabled = sending > 0 || !sections.length;
 }
+
+// Dances
+
+let dancesDrawn = false;
+
+function renderDances() {
+  const groups = [["song", "dances-music"], ["dance", "dances-quiet"]];
+  if (!dancesDrawn) {
+    dancesDrawn = true;
+    for (const [kind, where] of groups) {
+      const mine = gestures.filter((g) => g.kind === kind);
+      $(where).replaceChildren(...mine.map((g) => {
+        const one = button(g.label, "", () => attempt(() => call("POST", "/api/dance", { id: g.id })));
+        one.dataset.dance = g.id;
+        return one;
+      }));
+      $(`${where}-part`).hidden = !mine.length;
+    }
+    $("dances").hidden = !gestures.some((g) => g.kind === "song" || g.kind === "dance");
+  }
+  const playing = state.now?.id;
+  let dancing = false;
+  for (const one of $("dances").querySelectorAll("[data-dance]")) {
+    const on = one.dataset.dance === playing;
+    one.classList.toggle("playing", on);
+    one.setAttribute("aria-pressed", on);
+    dancing = dancing || on;
+  }
+  $("dance-stop").hidden = !dancing;
+}
+
+$("dance-stop").addEventListener("click", () => stop());
 
 // Volume
 

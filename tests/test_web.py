@@ -317,3 +317,36 @@ def test_without_a_speaker_to_ask_there_is_no_volume_control(rig):
     c = rig.client()
     assert c.get("/api/state").json()["volume"] is None
     assert c.put("/api/volume", json={"volume": 50}).status_code == 404
+
+
+def test_a_dance_is_played_on_its_own_with_its_music(rig, tmp_path):
+    from tests.test_gestures import FakeSongs
+
+    music = tmp_path / "magic.ogg"
+    music.write_bytes(b"song")
+    catalog = Catalog(FakeLibrary({"cheerful1": "Happy."}), FakeLibrary({"nod": "Nod."}),
+                      FakeSongs({"feel-the-magic-in-the-air": music}))
+    seen = []
+    rig.d.watch(lambda event, **details: seen.append((event, details)))
+    app = FastAPI()
+    web.add_routes(app, rig.d, rig.store, catalog, rig.performer, lambda: rig.services)
+    c = TestClient(app)
+    kinds = {g["id"]: g["kind"] for g in c.get("/api/gestures").json()}
+    assert kinds["song:feel-the-magic-in-the-air"] == "song" and kinds["dance:nod"] == "dance"
+
+    assert c.post("/api/dance", json={"id": "song:feel-the-magic-in-the-air"}).status_code == 200
+    assert rig.performer.played[-1] == ("Feel the magic in the air", music,
+                                        ["song:feel-the-magic-in-the-air"],
+                                        "song:feel-the-magic-in-the-air")
+    assert rig.performer.danced is True
+    assert c.post("/api/dance", json={"id": "dance:nod"}).status_code == 200
+    assert rig.performer.played[-1] == ("Nod", None, ["dance:nod"], "dance:nod")
+    assert seen == [("danced", {"dance": "song:feel-the-magic-in-the-air", "music": True}),
+                    ("danced", {"dance": "dance:nod", "music": False})]
+
+    assert c.post("/api/dance", json={"id": "emotion:cheerful1"}).status_code == 400
+    assert c.post("/api/dance", json={"id": "song:unknown"}).status_code == 400
+    # A dance with music is a show of its own, never the movement of a sentence.
+    assert c.post("/api/preview",
+                  json={"gestures": ["song:feel-the-magic-in-the-air"]}).status_code == 400
+    assert c.post("/api/stop").status_code == 200 and rig.performer.stops == 1
