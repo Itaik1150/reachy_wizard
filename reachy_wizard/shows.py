@@ -10,6 +10,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from reachy_mini.reachy_mini import SLEEP_ANTENNAS_JOINT_POSITIONS, SLEEP_HEAD_POSE
+
+from .performer import REST, _mix
 from .store import MAX_NAME, StoreError, clean_text
 from .voices import VoiceError
 
@@ -20,6 +23,10 @@ MAX_PAUSE = 30.0
 # A breath between one step and the next.
 GAP = 0.4
 BAD_STEP = "Each step of a show is a sentence, a dance or a pause."
+# Hiding: most of the way down to where Reachy sleeps, head tucked and antennas folded.
+HIDING = _mix(REST, (SLEEP_HEAD_POSE, SLEEP_ANTENNAS_JOINT_POSITIONS, 0.0), 0.85)
+# How long going into hiding takes.
+DUCK = 0.7
 
 
 @dataclass
@@ -27,7 +34,8 @@ class Show:
     id: str
     name: str
     # In order. Each is {"say": words, "gestures": [ids]}, {"dance": id} or {"pause": seconds}.
-    # A sentence without "gestures" has its movement chosen to fit the words.
+    # A sentence without "gestures" has its movement chosen to fit the words. One with
+    # "hide": true is said from hiding, where Reachy stays until the next sentence or dance.
     steps: list[dict[str, Any]]
 
 
@@ -53,6 +61,9 @@ def _clean(name: Any, steps: Any, movements: set[str], dances: set[str]) -> dict
                         or not all(isinstance(g, str) and g in movements for g in gestures)):
                     raise StoreError("Reachy doesn't know that movement.")
                 one["gestures"] = list(gestures)
+            if step.get("hide"):
+                # From hiding there is no movement to make.
+                one = {"say": one["say"], "hide": True}
         elif "dance" in step:
             if not isinstance(step["dance"], str) or step["dance"] not in dances:
                 raise StoreError("Reachy doesn't know that dance.")
@@ -197,7 +208,7 @@ class Stage:
 
     def _play(self, run: int, show: Show) -> None:
         self._note("show_began", show=show.name, steps=len(show.steps))
-        done = 0
+        done, hidden = 0, False
         try:
             for number, step in enumerate(show.steps, 1):
                 with self._lock:
@@ -208,9 +219,14 @@ class Stage:
                 if "pause" in step:
                     self._wait(run, step["pause"])
                 else:
+                    hide = bool(step.get("hide"))
+                    if hide != hidden:
+                        # Out of hiding straight into the next movement, with no stop at rest.
+                        self._performer.lean(HIDING if hide else None, DUCK)
+                        hidden = hide
                     if "say" in step:
-                        self._director.say(step["say"], gestures=step.get("gestures"),
-                                           source="show")
+                        self._director.say(step["say"], source="show",
+                                           gestures=[] if hide else step.get("gestures"))
                     else:
                         self._director.dance(step["dance"],
                                              self._names.get(step["dance"], step["dance"]),
@@ -225,6 +241,8 @@ class Stage:
             log.exception("The show stopped")
             self.problem = "Something went wrong in the show."
         finally:
+            if hidden:
+                self._performer.lean(None)
             with self._lock:
                 if self._on(run):
                     self._run += 1

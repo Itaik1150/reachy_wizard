@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from reachy_wizard import web
 from reachy_wizard.gestures import Catalog
-from reachy_wizard.shows import Shows, Stage
+from reachy_wizard.shows import HIDING, Shows, Stage
 from reachy_wizard.store import StoreError
 from tests.test_director import OFFLINE, Rig, until
 from tests.test_gestures import FakeLibrary
@@ -22,6 +22,8 @@ class ShowRig(Rig):
         super().__init__(home)
         self.busy = False
         self.performer.busy = lambda: self.busy
+        self.leans = []
+        self.performer.lean = lambda pose=None, seconds=0.9: self.leans.append(pose)
         self.performer.error, self.performer.failures = None, 0
         self.performer.now = lambda: None
         self.performer.on_change = lambda cb: None
@@ -179,3 +181,48 @@ def test_the_page_lists_the_shows_and_starts_one(rig):
     assert c.post("/api/shows/nope/start").status_code == 400
     bad = c.put("/api/shows", json={"shows": [{"name": "x", "steps": [{"jump": 1}]}]})
     assert bad.status_code == 400 and json.loads(bad.content)["code"] == "INPUT"
+
+
+PEEKABOO = {"name": "קוקו", "steps": [
+    {"say": "היי!", "gestures": ["emotion:cheerful1"]},
+    {"say": "איפה ריצ'י?", "gestures": ["emotion:cheerful1"], "hide": True},
+    {"pause": 0.02},
+    {"say": "קוקו!", "gestures": ["emotion:cheerful1"]},
+]}
+
+
+def test_reachy_hides_for_a_sentence_and_stays_hidden_until_the_next(rig):
+    show, = rig.shows.replace([PEEKABOO])
+    assert show.steps[1] == {"say": "איפה ריצ'י?", "hide": True}
+    seen = []
+    perform = rig.performer.perform
+
+    def performing(text, *a, **kw):
+        seen.append((text, len(rig.leans)))
+        perform(text, *a, **kw)
+
+    rig.performer.perform = performing
+    rig.stage.start(show)
+    until(lambda: rig.stage.status() is None)
+    assert rig.texts() == ["היי!", "איפה ריצ'י?", "קוקו!"]
+    # Down before the hiding sentence, which has no movement of its own, and up for the next.
+    assert rig.leans == [HIDING, None]
+    assert seen == [("היי!", 0), ("איפה ריצ'י?", 1), ("קוקו!", 2)]
+    assert rig.performer.played[1][2] == [] and rig.performer.played[2][2] == ["emotion:cheerful1"]
+
+
+def test_a_show_stopped_in_hiding_brings_reachy_back_up(rig):
+    show, = rig.shows.replace([PEEKABOO])
+    perform = rig.performer.perform
+
+    def performing(text, *a, **kw):
+        perform(text, *a, **kw)
+        rig.busy = text == "איפה ריצ'י?"
+
+    rig.performer.perform = performing
+    rig.stage.start(show)
+    until(lambda: rig.texts()[-1:] == ["איפה ריצ'י?"])
+    rig.stage.stop()
+    rig.busy = False
+    until(lambda: rig.leans == [HIDING, None])
+    assert rig.texts() == ["היי!", "איפה ריצ'י?"]

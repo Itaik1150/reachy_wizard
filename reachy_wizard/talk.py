@@ -585,8 +585,10 @@ class Conversation:
                 # The person running the app spoke for Reachy: drop any answer on its way.
                 self._run += 1
                 self._state = "listening"
-        # The sentence's own movement starts from the lean, and ends at rest.
-        self._let_go()
+        # The sentence's own movement starts from the lean, and ends at rest. A show
+        # chooses where Reachy waits between its own sentences.
+        if fields.get("source") != "show":
+            self._let_go()
         self._changed()
 
     def _work(self) -> None:
