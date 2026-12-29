@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+import platform
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -22,8 +24,9 @@ LONG_SENTENCE = 120
 
 
 class Catalog:
-    def __init__(self, emotions: Any, dances: Any, songs: Any = None):
-        self._libraries = {"emotion": emotions, "dance": dances, "song": songs or _NoMoves()}
+    def __init__(self, emotions: Any, dances: Any, songs: Any = None, own: Any = None):
+        self._libraries = {"emotion": emotions, "dance": dances, "song": songs or _NoMoves(),
+                           "own": own or _NoMoves()}
         self._ids = {
             f"{kind}:{name}": (kind, name)
             for kind, library in self._libraries.items()
@@ -41,7 +44,7 @@ class Catalog:
             # They are an extra from somebody else's page, which may be gone or out of reach.
             log.warning("The dances with music could not be loaded. The rest works.")
             songs = _NoMoves()
-        return cls(RecordedMoves(EMOTIONS), RecordedMoves(DANCES), songs)
+        return cls(RecordedMoves(EMOTIONS), RecordedMoves(DANCES), songs, OwnMoves(own_folder()))
 
     @classmethod
     def empty(cls) -> "Catalog":
@@ -66,7 +69,44 @@ class Catalog:
         """The choices as shown to the model: id and the start of its description."""
         # Without the dances with music, which are shows of their own and not body language.
         return "\n".join(f"{i}: {(self.get(i).description or '')[:90]}"
-                         for i, (kind, _) in self._ids.items() if kind != "song")
+                         for i, (kind, _) in self._ids.items() if kind in ("emotion", "dance"))
+
+
+def own_folder() -> Path:
+    """Where Marionette, Reachy's app for recording a movement by hand, keeps what it records."""
+    if os.environ.get("REACHY_WIZARD_DANCES"):
+        return Path(os.environ["REACHY_WIZARD_DANCES"])
+    system = platform.system().lower()
+    if "windows" in system:
+        return Path.home() / "Documents" / "ReachyMini" / "datasets"
+    if "darwin" in system:
+        return Path.home() / "Library" / "Application Support" / "ReachyMini" / "datasets"
+    return Path.home() / "reachy_mini_datasets"
+
+
+class OwnMoves:
+    """Dances recorded on this robot with Marionette: a movement file, and a sound file beside it.
+
+    They are read when the app starts, so a new recording shows after the app is started again.
+    """
+
+    SOUNDS = (".wav", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".m4a", ".aac")
+
+    def __init__(self, folder: Path):
+        self._files: dict[str, Path] = {}
+        for path in sorted(folder.glob("*/data/*.json")) if folder.is_dir() else []:
+            name = path.stem if path.stem not in self._files else f"{path.parts[-3]} {path.stem}"
+            self._files[name] = path
+
+    def list_moves(self) -> list[str]:
+        return list(self._files)
+
+    def get(self, name: str) -> Any:
+        from reachy_mini.motion.recorded_move import RecordedMove
+
+        path = self._files[name]
+        sound = next((s for e in self.SOUNDS if (s := path.with_suffix(e)).exists()), None)
+        return RecordedMove(json.loads(path.read_text(encoding="utf-8")), sound)
 
 
 class _NoMoves:

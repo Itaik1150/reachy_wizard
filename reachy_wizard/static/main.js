@@ -187,7 +187,7 @@ function render() {
 let dancesDrawn = false;
 
 function renderDances() {
-  const groups = [["song", "dances-music"], ["dance", "dances-quiet"]];
+  const groups = [["own", "dances-own"], ["song", "dances-music"], ["dance", "dances-quiet"]];
   if (!dancesDrawn) {
     dancesDrawn = true;
     for (const [kind, where] of groups) {
@@ -199,7 +199,7 @@ function renderDances() {
       }));
       $(`${where}-part`).hidden = !mine.length;
     }
-    $("dances").hidden = !gestures.some((g) => g.kind === "song" || g.kind === "dance");
+    $("dances").hidden = !gestures.some((g) => g.kind !== "emotion");
   }
   const playing = state.now?.id;
   let dancing = false;

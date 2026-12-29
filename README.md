@@ -81,7 +81,7 @@ or an email.**
 | Keep it for later | Choose a section and press **Save** |
 | Replay a sentence | Press it |
 | Stop at once | Press **Stop**, which works from any phone or computer |
-| Play a dance | Open **Dances** and press one. **With music** are dances made to well-known songs, from 9 seconds to over 3 minutes; **Without music** are Reachy's own. **Stop the dance** or **Stop** ends it in the middle. |
+| Play a dance | Open **Dances** and press one. **With music** are dances made to well-known songs, from 9 seconds to over 3 minutes; **Without music** are Reachy's own. **Our own** are dances recorded on this robot with Reachy's Marionette app; they show after this app is started again. **Stop the dance** or **Stop** ends it in the middle. |
 | Make Reachy louder or quieter | Drag **Volume** at the top. The app sets it again each time it starts. |
 | Change the text, movement, voice, order or section | Press **Edit** next to the sentence |
 | Add, rename or move a section | **Add section** or **Edit section** |

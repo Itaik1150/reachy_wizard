@@ -57,12 +57,15 @@ class RobotSound:
         except GONE:
             pass
 
-    def play(self, path: Path) -> float:
-        """Starts the sound and returns how many seconds it lasts."""
+    def play(self, path: Path, music: bool = False) -> float:
+        """Starts the sound and returns how many seconds it lasts.
+
+        A voice is a mono 16-bit WAV file. Music may be any usual kind of sound file.
+        """
         if self._media.audio is None:
             raise SoundError("Can't play through Reachy's speaker. Is another app using it?")
         rate = self._media.get_output_audio_samplerate()
-        if path.suffix.lower() != ".wav":
+        if music or path.suffix.lower() != ".wav":
             return self._play_music(path, rate)
         samples = _samples(path, rate)
         with self._lock:
@@ -242,7 +245,10 @@ class Performer:
                         "run": self._runs})
         finished = False
         try:
-            music = self._sound.play(job.wav) if job.wav else None
+            if job.wav and job.dance:
+                music = self._sound.play(job.wav, music=True)
+            else:
+                music = self._sound.play(job.wav) if job.wav else None
             started = time.monotonic()
             self._gesture(job, started, length)
             if job.dance:

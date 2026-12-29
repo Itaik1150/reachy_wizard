@@ -34,7 +34,8 @@ class FakeSound:
     def __init__(self, play_takes=0.0, error=None, lasts=None):
         self.log, self.play_takes, self.error, self.lasts = [], play_takes, error, lasts
 
-    def play(self, path):
+    def play(self, path, music=False):
+        self.music = music
         time.sleep(self.play_takes)
         if self.error:
             raise self.error
@@ -427,6 +428,8 @@ def test_a_dance_keeps_its_own_pace_whatever_its_music_lasts(tmp_path, robot):
     furthest = max(a[1] for _, _, a, _ in robot.targets) - 1
     assert 1.1 < furthest < 1.2
     assert sound.events() == [("play", "song.wav")] and robot.at_rest()
+    # Read as music, since a song kept as a WAV file may be in stereo.
+    assert sound.music is True
 
 
 def test_music_longer_than_its_dance_is_heard_to_the_end(tmp_path, robot):
@@ -543,3 +546,19 @@ def test_a_file_that_is_no_sound_is_reported(tmp_path):
     broken.write_bytes(b"not a song")
     with pytest.raises(SoundError):
         robot_sound().play(broken)
+
+
+def test_a_stereo_wav_song_is_read_as_music_and_not_as_a_voice(tmp_path):
+    song = tmp_path / "song.wav"
+    with wave.open(str(song), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(48000)
+        w.writeframes(b"\0\0\0\0" * 48000)
+    pytest.importorskip("gi")
+    sound = robot_sound()
+    assert abs(sound.play(song, music=True) - 1.0) < 0.05
+    end = time.monotonic() + 5
+    while abs(sound._media.heard() - 1.0) > 0.05:
+        assert time.monotonic() < end, "the music never arrived"
+        time.sleep(0.01)

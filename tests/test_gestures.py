@@ -141,3 +141,26 @@ def test_dances_with_music_are_listed_apart_and_never_offered_for_a_sentence(tmp
 
 def test_without_the_dances_with_music_the_rest_is_there(catalog):
     assert {g["kind"] for g in catalog.names()} == {"emotion", "dance"}
+
+
+def test_dances_recorded_on_this_robot_are_found_with_their_sound(tmp_path):
+    from reachy_wizard.gestures import OwnMoves
+
+    data = tmp_path / "local_dataset" / "data"
+    data.mkdir(parents=True)
+    move = {"description": "Ours", "time": [0.0, 0.5],
+            "set_target_data": [{"head": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+                                 "antennas": [0, 0], "body_yaw": 0.0, "check_collision": False}] * 2}
+    (data / "uga-uga.json").write_text(json.dumps(move), encoding="utf-8")
+    (data / "uga-uga.wav").write_bytes(b"sound")
+    (data / "quiet-one.json").write_text(json.dumps(move), encoding="utf-8")
+    own = OwnMoves(tmp_path)
+    assert own.list_moves() == ["quiet-one", "uga-uga"]
+    assert own.get("uga-uga").sound_path == data / "uga-uga.wav"
+    assert own.get("quiet-one").sound_path is None and own.get("uga-uga").duration == 0.5
+
+    catalog = Catalog(FakeLibrary({"cheerful1": "Happy."}), FakeLibrary({}), None, own)
+    assert {"id": "own:uga-uga", "label": "Uga uga", "kind": "own"} in catalog.names()
+    assert catalog.sound("own:uga-uga") == data / "uga-uga.wav"
+    assert "own:" not in catalog.menu()
+    assert OwnMoves(tmp_path / "nothing here").list_moves() == []

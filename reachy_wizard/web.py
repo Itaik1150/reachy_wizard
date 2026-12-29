@@ -146,8 +146,8 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
         conversation.on_change(hub.changed)
     gesture_names = catalog.names()
     # A dance with music is a show of its own, and no movement for a sentence.
-    known_gestures = {g["id"] for g in gesture_names if g["kind"] != "song"}
-    dances = {g["id"]: g["label"] for g in gesture_names if g["kind"] in ("dance", "song")}
+    known_gestures = {g["id"] for g in gesture_names if g["kind"] in ("emotion", "dance")}
+    dances = {g["id"]: g["label"] for g in gesture_names if g["kind"] != "emotion"}
 
     class Route(APIRoute):
         # Done here rather than in middleware because these routes are added
