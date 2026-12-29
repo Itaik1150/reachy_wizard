@@ -225,7 +225,7 @@ def test_a_conversation_from_start_to_end(talking):
     state = c.get("/api/state").json()
     assert state["talk"] == {"ready": True, "state": "off", "personality": None, "turns": [],
                              "options": [], "microphone": True, "can_see": True, "camera": False,
-                             "problem": None}
+                             "problem": None, "quick": False, "can_be_quick": False}
     assert state["personalities"] == [{"id": talking.friend.id, "name": "חבר"},
                                       {"id": talking.free.id, "name": "חופשי"}]
     assert c.post("/api/talk/start", json={"personality_id": talking.friend.id}).status_code == 200

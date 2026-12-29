@@ -195,7 +195,8 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             # Without the instructions, which are long and only needed to edit one.
             "personalities": [{"id": p.id, "name": p.name}
                               for p in (personalities.all() if personalities else [])],
-            "talk": conversation.status() if conversation else None,
+            "talk": ({**conversation.status(), "quick": director.quick,
+                      "can_be_quick": director.can_be_quick()} if conversation else None),
             # None hides the volume control, for a robot whose software does not say.
             "volume": speaker.volume() if speaker else None,
             # Lets a screen tell the same problem happening again from an old one.
@@ -380,6 +381,11 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             conversation.use_camera(body.on)
             # Kept, so that whoever chose to switch the camera off does not have to do it again.
             store.update_settings(camera=conversation.status()["camera"])
+            return {"ok": True}
+
+        @api.put("/api/talk/quick")
+        def answer_sooner(body: MicrophoneIn) -> dict[str, bool]:
+            director.use_quick_voice(body.on)
             return {"ok": True}
 
         @api.post("/api/talk/end")

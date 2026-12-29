@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from .store import Sentence, Store, StoreError, VoiceChoice, clean_text
-from .voices import KEY_NAMES, Voice, VoiceError
+from .voices import KEY_NAMES, ElevenLabsQuickVoice, Voice, VoiceError
 
 log = logging.getLogger("reachy_wizard.director")
 
 _UNCHANGED: Any = object()
-_LABELS = {"gemini": "Gemini", "elevenlabs": "ElevenLabs"}
+QUICK = ElevenLabsQuickVoice.QUICK
+_LABELS = {"gemini": "Gemini", "elevenlabs": "ElevenLabs", QUICK: "ElevenLabs"}
 
 
 class Director:
@@ -40,6 +41,8 @@ class Director:
         self._listeners: list[Callable[[], None]] = []
         self._watchers: list[Callable[..., None]] = []
         self.notice: str | None = None
+        # Whether answers in a conversation are spoken with the quicker voice, to wait less.
+        self.quick = bool(store.settings().get("quick"))
 
     def close(self) -> None:
         self.stop()
@@ -81,10 +84,26 @@ class Director:
         text = clean_text(text)
         turn = self._take_turn()
         pick = self._pick(text) if gestures is None else None
-        clip = self._record_now(text, self._resolve(voice))
+        choice = self._resolve(voice)
+        if source == "conversation" and self.quick and self.can_be_quick():
+            choice = VoiceChoice(QUICK, choice.voice)
+        clip = self._record_now(text, choice)
         if pick is not None:
             gestures = pick.result() if pick.done() else []
         self._perform(turn, text, clip, gestures or [], source=source)
+
+    def can_be_quick(self) -> bool:
+        """The quicker voice is the same ElevenLabs voice through another model."""
+        voice = self.default_voice()
+        try:
+            return bool(voice and voice.provider == "elevenlabs" and QUICK in self._services())
+        except VoiceError:
+            return False
+
+    def use_quick_voice(self, on: bool) -> None:
+        self.quick = bool(on)
+        self._store.update_settings(quick=self.quick)
+        self._tell("quick_voice", on=self.quick)
 
     def play(self, sentence_id: str) -> None:
         turn = self._take_turn()
@@ -213,7 +232,8 @@ class Director:
             self._store.update_settings(voice={"provider": provider, "voice": voice.voice})
         if voice.provider not in services:
             label = _LABELS.get(voice.provider, voice.provider)
-            name = KEY_NAMES.get(voice.provider, "its key")
+            name = KEY_NAMES.get("elevenlabs" if voice.provider == QUICK else voice.provider,
+                                 "its key")
             raise VoiceError(f"Add {name} to keys.json to use {label}.", "NO_KEY")
         return voice
 

@@ -165,9 +165,34 @@ class ElevenLabsVoice(_Service):
         return self._wav(reply.content)
 
 
+class ElevenLabsQuickVoice(ElevenLabsVoice):
+    """The same voices through the model made for quick answers: less waiting for each sentence."""
+
+    id = QUICK = "elevenlabs_quick"
+    label = "ElevenLabs, quicker"
+    model = "eleven_v4_turbo"
+
+    def speak(self, text: str, voice: str) -> bytes:
+        reply = self._request(
+            "POST", f"{self.base}/v1/text-to-speech/{voice}/stream",
+            params={"output_format": f"pcm_{RATE}"}, json={"model_id": self.model, "text": text})
+        sound = reply.content[:len(reply.content) // 2 * 2]
+        if not sound:
+            raise self._failed()
+        out = BytesIO()
+        with wave.open(out, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(sound)
+        return out.getvalue()
+
+
 def available(keys: dict[str, str]) -> dict[str, Voice]:
-    makers = {"gemini": GeminiVoice, "elevenlabs": ElevenLabsVoice}
-    return {p: make(keys[p]) for p, make in makers.items() if p in keys}
+    # The quicker voices come with the same key as ElevenLabs' usual ones.
+    makers = {"gemini": (GeminiVoice, "gemini"), "elevenlabs": (ElevenLabsVoice, "elevenlabs"),
+              ElevenLabsQuickVoice.QUICK: (ElevenLabsQuickVoice, "elevenlabs")}
+    return {p: make(keys[key]) for p, (make, key) in makers.items() if key in keys}
 
 
 def normalise(data: bytes) -> bytes:

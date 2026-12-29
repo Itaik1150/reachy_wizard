@@ -414,6 +414,8 @@ function renderTalk() {
   $("talk-pause").textContent = talk.state === "paused" ? "Resume" : "Pause";
   $("talk-microphone").checked = talk.microphone;
   $("talk-camera-row").hidden = !talk.can_see;
+  $("talk-quick-row").hidden = !talk.can_be_quick;
+  $("talk-quick").checked = talk.quick;
   $("talk-camera").checked = talk.camera;
   const options = JSON.stringify(talk.options);
   if (options !== shownOptions) {
@@ -466,6 +468,8 @@ $("talk-tell").addEventListener("submit", async (event) => {
 });
 $("talk-microphone").addEventListener("change", () =>
   attempt(() => call("PUT", "/api/talk/microphone", { on: $("talk-microphone").checked })));
+$("talk-quick").addEventListener("change", () =>
+  attempt(() => call("PUT", "/api/talk/quick", { on: $("talk-quick").checked })));
 $("talk-camera").addEventListener("change", () =>
   attempt(() => call("PUT", "/api/talk/camera", { on: $("talk-camera").checked })));
 

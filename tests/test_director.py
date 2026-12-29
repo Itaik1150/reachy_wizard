@@ -285,3 +285,25 @@ def test_a_recording_is_safely_on_disk_before_it_is_listed(rig, monkeypatch):
     monkeypatch.setattr("reachy_wizard.director.os.fsync", lambda f: (synced.append(f), real(f)))
     rig.d.say("שלום")
     assert synced
+
+
+def test_answers_in_a_conversation_can_use_the_quicker_voice(tmp_path):
+    from reachy_wizard.store import VoiceChoice
+
+    r = Rig(tmp_path)
+    usual, quick = FakeVoice(), FakeVoice()
+    r.services.update({"elevenlabs": usual, "elevenlabs_quick": quick})
+    r.d.set_default_voice(VoiceChoice("elevenlabs", "v1"))
+    assert r.d.can_be_quick() and r.d.quick is False
+    r.d.say("לאט", gestures=[], source="conversation")
+    r.d.use_quick_voice(True)
+    r.d.say("מהר", gestures=[], source="conversation")
+    r.d.say("מוקלד", gestures=[])
+    assert [t for t, _ in usual.said] == ["לאט", "מוקלד"] and quick.said == [("מהר", "v1")]
+    assert r.store.settings()["quick"] is True
+    # Another service's voice has no quicker twin, so it is used as it is.
+    r.d.set_default_voice(VoiceChoice("gemini", "Kore"))
+    assert not r.d.can_be_quick()
+    r.d.say("ג'מיני", gestures=[], source="conversation")
+    assert r.voice.said[-1] == ("ג'מיני", "Kore")
+    r.d.close()
