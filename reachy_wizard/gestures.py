@@ -95,8 +95,18 @@ class OwnMoves:
     def __init__(self, folder: Path):
         self._files: dict[str, Path] = {}
         for path in sorted(folder.glob("*/data/*.json")) if folder.is_dir() else []:
+            if not self._moves(path):
+                continue
             name = path.stem if path.stem not in self._files else f"{path.parts[-3]} {path.stem}"
             self._files[name] = path
+
+    @staticmethod
+    def _moves(path: Path) -> bool:
+        # Marionette also keeps sound it recorded on its own, as a movement file with no movement.
+        try:
+            return len(json.loads(path.read_text(encoding="utf-8"))["set_target_data"]) > 1
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
 
     def list_moves(self) -> list[str]:
         return list(self._files)

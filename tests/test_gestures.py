@@ -154,6 +154,11 @@ def test_dances_recorded_on_this_robot_are_found_with_their_sound(tmp_path):
     (data / "uga-uga.json").write_text(json.dumps(move), encoding="utf-8")
     (data / "uga-uga.wav").write_bytes(b"sound")
     (data / "quiet-one.json").write_text(json.dumps(move), encoding="utf-8")
+    # Sound recorded on its own, and a file that is no movement at all, are no dances.
+    (data / "only-sound.json").write_text(json.dumps(
+        {"time": [0.0, 0.5, 1.0], "set_target_data": [], "audio_only": True}), "utf-8")
+    (data / "only-sound.wav").write_bytes(b"sound")
+    (data / "broken.json").write_text("{", encoding="utf-8")
     own = OwnMoves(tmp_path)
     assert own.list_moves() == ["quiet-one", "uga-uga"]
     assert own.get("uga-uga").sound_path == data / "uga-uga.wav"
