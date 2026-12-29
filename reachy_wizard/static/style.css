@@ -78,6 +78,10 @@ textarea { resize: vertical; display: block; }
 header { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; }
 header button { margin-inline-start: auto; }
 header button:not([hidden]) ~ button { margin-inline-start: 0; }
+
+.volume { display: flex; align-items: center; gap: .75rem; margin-bottom: .5rem; color: var(--soft); }
+.volume input { flex: 1; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.volume output { min-width: 2.25rem; text-align: end; font-variant-numeric: tabular-nums; }
 .status { font-size: .875rem; color: var(--soft); }
 .status.on { color: var(--good); }
 .status.off { color: var(--danger); font-weight: 600; }

@@ -279,3 +279,41 @@ def test_the_session_record_is_shown_and_a_new_session_can_be_started(talking):
     assert second["code"] == "P07" and second["file"].endswith("_P07.jsonl")
     assert c.get("/api/state").json()["session"] == second
     assert len(list(talking.journal.folder.glob("*.jsonl"))) == 2
+
+
+class FakeSpeaker:
+    def __init__(self, level=62):
+        self.level, self.broken = level, False
+
+    def volume(self):
+        return self.level
+
+    def set(self, volume):
+        from reachy_wizard.loudness import LoudnessError
+        if self.broken:
+            raise LoudnessError("Reachy's volume could not be changed. Try again.")
+        self.level = volume
+        return volume
+
+
+def test_the_volume_can_be_set_from_a_screen_and_is_kept(rig):
+    speaker = FakeSpeaker(62)
+    app = FastAPI()
+    web.add_routes(app, rig.d, rig.store, rig.catalog, rig.performer, lambda: rig.services,
+                   speaker=speaker)
+    c = TestClient(app)
+    assert c.get("/api/state").json()["volume"] == 62
+    assert c.put("/api/volume", json={"volume": 100}).json() == {"volume": 100}
+    assert c.get("/api/state").json()["volume"] == 100
+    assert rig.store.settings()["volume"] == 100
+    assert c.put("/api/volume", json={"volume": 130}).status_code == 400
+    speaker.broken = True
+    reply = c.put("/api/volume", json={"volume": 50})
+    assert reply.status_code == 502 and reply.json()["code"] == "VOLUME"
+    assert rig.store.settings()["volume"] == 100
+
+
+def test_without_a_speaker_to_ask_there_is_no_volume_control(rig):
+    c = rig.client()
+    assert c.get("/api/state").json()["volume"] is None
+    assert c.put("/api/volume", json={"volume": 50}).status_code == 404

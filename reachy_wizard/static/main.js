@@ -141,6 +141,7 @@ addEventListener("blur", released);
 
 function render() {
   showNews();
+  renderVolume();
   renderTalk();
   redrawAfterPress = pressing;
   if (pressing) return;
@@ -179,6 +180,30 @@ function render() {
   fill($("save-to"), sections.map((s) => [s.id, s.name]), openSection);
   $("save").disabled = sending > 0 || !sections.length;
 }
+
+// Volume
+
+let settingVolume = false;
+
+function renderVolume() {
+  const known = typeof state.volume === "number";
+  $("volume-row").hidden = !known;
+  // While a finger is on the slider, news from the app must not pull it back.
+  if (!known || settingVolume) return;
+  $("volume").value = state.volume;
+  $("volume-value").textContent = state.volume;
+}
+
+$("volume").addEventListener("input", () => {
+  settingVolume = true;
+  $("volume-value").textContent = $("volume").value;
+});
+
+$("volume").addEventListener("change", async () => {
+  await attempt(() => call("PUT", "/api/volume", { volume: Number($("volume").value) }));
+  settingVolume = false;
+  if (state) renderVolume();
+});
 
 function showNews() {
   const problem = state.problem && `${state.problem_number} ${state.problem}`;

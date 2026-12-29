@@ -14,10 +14,11 @@ from fastapi import APIRouter, FastAPI, Request, Response, WebSocket, WebSocketD
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .director import Director
 from .gestures import Catalog
+from .loudness import LoudnessError
 from .store import Store, StoreError, VoiceChoice
 from .voices import Voice, VoiceError
 
@@ -100,6 +101,10 @@ class MicrophoneIn(BaseModel):
     on: bool
 
 
+class VolumeIn(BaseModel):
+    volume: int = Field(ge=0, le=100)
+
+
 class Hub:
     """Wakes every open screen when something changes."""
 
@@ -128,7 +133,8 @@ def _problem(status: int, message: str, code: str) -> JSONResponse:
 
 def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
                performer: Any, services: Callable[[], dict[str, Voice]],
-               journal: Any = None, personalities: Any = None, conversation: Any = None) -> None:
+               journal: Any = None, personalities: Any = None, conversation: Any = None,
+               speaker: Any = None) -> None:
     hub = Hub()
     performer.on_change(hub.changed)
     director.on_change(hub.changed)
@@ -151,6 +157,8 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
                     return _problem(400, str(e), "INPUT")
                 except VoiceError as e:
                     return _problem(502, str(e), e.code)
+                except LoudnessError as e:
+                    return _problem(502, str(e), "VOLUME")
                 except RequestValidationError:
                     return _problem(400, "The app sent something unexpected. Reload the page.",
                                     "INPUT")
@@ -182,6 +190,8 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
             "personalities": [{"id": p.id, "name": p.name}
                               for p in (personalities.all() if personalities else [])],
             "talk": conversation.status() if conversation else None,
+            # None hides the volume control, for a robot whose software does not say.
+            "volume": speaker.volume() if speaker else None,
             # Lets a screen tell the same problem happening again from an old one.
             "problem_number": performer.failures,
         }
@@ -289,6 +299,14 @@ def add_routes(app: FastAPI, director: Director, store: Store, catalog: Catalog,
     def change_settings(body: VoiceSetting) -> dict[str, bool]:
         director.set_default_voice(body.voice.choice())
         return {"ok": True}
+
+    if speaker:
+        @api.put("/api/volume")
+        def set_volume(body: VolumeIn) -> dict[str, int]:
+            volume = speaker.set(body.volume)
+            # Kept, because a robot can come back from a restart quieter than it was left.
+            store.update_settings(volume=volume)
+            return {"volume": volume}
 
     if journal:
         @api.post("/api/session")

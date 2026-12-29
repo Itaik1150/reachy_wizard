@@ -15,6 +15,12 @@
       <button id="open-settings" class="plain">Voice</button>
     </header>
 
+    <label id="volume-row" class="volume" hidden>
+      <span>Volume</span>
+      <input type="range" id="volume" min="0" max="100" step="5">
+      <output id="volume-value" for="volume"></output>
+    </label>
+
     <p id="problem" class="problem" role="alert" hidden></p>
 
     <section class="composer" aria-label="New sentence">

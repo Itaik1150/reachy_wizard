@@ -81,6 +81,7 @@ or an email.**
 | Keep it for later | Choose a section and press **Save** |
 | Replay a sentence | Press it |
 | Stop at once | Press **Stop**, which works from any phone or computer |
+| Make Reachy louder or quieter | Drag **Volume** at the top. The app sets it again each time it starts. |
 | Change the text, movement, voice, order or section | Press **Edit** next to the sentence |
 | Add, rename or move a section | **Add section** or **Edit section** |
 

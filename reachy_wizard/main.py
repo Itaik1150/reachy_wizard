@@ -10,6 +10,7 @@ from reachy_mini import ReachyMini, ReachyMiniApp
 from .director import Director
 from .gestures import Catalog, GesturePicker
 from .journal import Journal
+from .loudness import Speaker
 from .performer import REST, Performer, RobotSound
 from .personalities import Personalities
 from .services import Services
@@ -39,6 +40,8 @@ class ReachyWizard(ReachyMiniApp):
         reachy_mini.enable_motors()
         reachy_mini.goto_target(REST[0], antennas=REST[1], body_yaw=REST[2], duration=1.0)
 
+        speaker = Speaker()
+        speaker.restore(store.settings().get("volume"))
         sound = RobotSound(reachy_mini)
         performer = Performer(reachy_mini, sound, catalog)
         director = Director(store, services, GesturePicker(lambda: services.key("gemini"), catalog),
@@ -53,7 +56,7 @@ class ReachyWizard(ReachyMiniApp):
             eyes=getattr(reachy_mini.media, "get_frame_jpeg", None),
             seeing=bool(store.settings().get("camera")))
         add_routes(self.settings_app, director, store, catalog, performer, services,
-                   journal, personalities, conversation)
+                   journal, personalities, conversation, speaker)
         log.info("Ready. Sentences, keys and session records are in %s", home)
         try:
             # With no time limit, Windows would not let Ctrl+C through.
@@ -65,6 +68,7 @@ class ReachyWizard(ReachyMiniApp):
             journal.close()
             performer.close()
             sound.close()
+            speaker.close()
 
 
 if __name__ == "__main__":
