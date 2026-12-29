@@ -82,6 +82,8 @@ or an email.**
 | Replay a sentence | Press it |
 | Stop at once | Press **Stop**, which works from any phone or computer |
 | Play a dance | Open **Dances** and press one. **With music** are dances made to well-known songs, from 9 seconds to over 3 minutes; **Without music** are Reachy's own. **Our own** are dances recorded on this robot with Reachy's Marionette app; they show after this app is started again. **Stop the dance** or **Stop** ends it in the middle. |
+| Play a whole show at one press | Press it under **Shows**. A show is sentences, dances and pauses in order, written to `shows.json` through `PUT /api/shows`: each step is `{"say": words, "gestures": [ids]}`, `{"dance": id}` or `{"pause": seconds}`. **Stop** ends it, and so does pressing any sentence. **Stop the dance** only skips the dance. |
+| Give one of your own dances its real name | Put a text file with the name on its first line beside the dance, for example `uga-uga.txt` beside `uga-uga.json`. |
 | Make Reachy louder or quieter | Drag **Volume** at the top. The app sets it again each time it starts. |
 | Change the text, movement, voice, order or section | Press **Edit** next to the sentence |
 | Add, rename or move a section | **Add section** or **Edit section** |
@@ -105,6 +107,9 @@ later.
 | Answer by hand | Press one of the likely answers, type what was said and press **Send**, or press **No answer** |
 | Use pressed answers only, for example in a noisy room | Untick **Listen through the microphone** |
 | Let Reachy see who it is talking to | Tick **Let Reachy see through its camera**. It stays as you leave it. |
+| Have Reachy turn to whoever is speaking | Tick **Turn towards whoever is speaking**. Reachy's microphones tell the side a voice comes from, and the head turns up to 40 degrees to it while the person speaks. Shown only on robots whose software tells directions. |
+| Get answers sooner | Tick **Answer sooner, with the quicker voice**: the same ElevenLabs voice through a faster model, about a second sooner per answer and a little less expressive. Shown only when the default voice is an ElevenLabs one. |
+| Ask Reachy to dance | Ask it in the conversation. It offers two or three of the dances with music and your own, by name and as buttons, dances the one chosen and goes on talking. **Stop the dance** ends only the dance. |
 | Step in | Press any saved sentence, or type and **Say**. Reachy says it and the conversation goes on from there. |
 | Silence Reachy | Press **Stop**. The conversation waits until you press **Resume**. |
 | Write or change a personality | **New personality** or **Edit personality** |
