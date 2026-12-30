@@ -5,6 +5,7 @@ The robot's own software works it out, and this app asks over the robot's local 
 """
 
 import math
+import time
 
 import httpx
 
@@ -15,9 +16,18 @@ class Compass:
     def __init__(self, http: httpx.Client | None = None):
         self._http = http or httpx.Client(base_url=ROBOT, timeout=1)
 
-    def works(self) -> bool:
-        """Whether this robot can tell directions at all."""
-        return self._ask() is not None
+    def works(self, tries: int = 8, wait: float = 0.25) -> bool:
+        """Whether this robot can tell directions at all.
+
+        Reachy software from 1.16 starts working directions out only when first asked, and
+        answers nothing until its first reading is in. So one empty answer is not yet a no.
+        """
+        for attempt in range(tries):
+            if self._ask() is not None:
+                return True
+            if attempt + 1 < tries:
+                time.sleep(wait)
+        return False
 
     def voice(self) -> float | None:
         """How many degrees to the left of the head a voice is, right being negative.

@@ -780,6 +780,18 @@ def test_the_compass_reads_the_robots_own_direction():
     assert round(compass.voice()) == 30    # to the left
     assert round(compass.voice()) == -60   # to the right
     assert compass.voice() is None         # a sound that is no voice
-    assert compass.voice() is None and compass.works() is False
+    assert compass.voice() is None and compass.voice() is None  # no reading, and software without directions
     offline = Compass(robot(lambda req: (_ for _ in ()).throw(httpx.ConnectError("down"))))
-    assert offline.voice() is None and offline.works() is False
+    assert offline.voice() is None and offline.works(wait=0) is False
+    old = Compass(robot(lambda req: httpx.Response(404, json={"detail": "Not Found"})))
+    assert old.works(wait=0) is False
+
+
+def test_the_compass_waits_for_the_robots_first_reading():
+    """Reachy software 1.16 answers nothing the first time it is asked (seen on reachy6)."""
+    from reachy_wizard.compass import Compass
+    answers = [httpx.Response(200, json=None), httpx.Response(200, json=None),
+               httpx.Response(200, json={"angle": 1.4, "speech_detected": False})]
+    compass = Compass(httpx.Client(transport=httpx.MockTransport(lambda req: answers.pop(0)),
+                                   base_url="http://robot"))
+    assert compass.works(wait=0) is True and answers == []
